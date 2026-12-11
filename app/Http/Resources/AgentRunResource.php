@@ -1,0 +1,28 @@
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+/** @mixin \App\Models\AgentRun */
+class AgentRunResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'work_request_id' => $this->work_request_id,
+            'agent_key' => $this->whenLoaded('agent', fn () => $this->agent->key),
+            'agent_name' => $this->whenLoaded('agent', fn () => $this->agent->name),
+            'step' => $this->step,
+            'engine' => $this->engine,
+            'status' => $this->status->value,
+            'output' => $this->output,
+            'tokens_in' => $this->tokens_in,
+            'tokens_out' => $this->tokens_out,
+            'started_at' => $this->started_at?->toIso8601String(),
+            'finished_at' => $this->finished_at?->toIso8601String(),
+        ];
+    }
+}
