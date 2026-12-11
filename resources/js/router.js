@@ -12,6 +12,8 @@ export default createRouter({
         { path: '/activity', name: 'activity', component: () => import('./pages/ActivityPage.vue') },
         { path: '/agents', name: 'agents', component: () => import('./pages/AgentsPage.vue') },
         { path: '/memory', name: 'memory', component: () => import('./pages/MemoryPage.vue') },
+        { path: '/runs', name: 'runs', component: () => import('./pages/RunsPage.vue') },
+        { path: '/settings', name: 'settings', component: () => import('./pages/SettingsPage.vue') },
         { path: '/:pathMatch(.*)*', redirect: '/' },
     ],
 });

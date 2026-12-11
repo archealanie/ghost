@@ -59,6 +59,11 @@ const rows = computed(() =>
                 </div>
             </template>
 
+            <div v-else-if="e.type === 'you'" style="font-size: 13px; line-height: 1.55; background: color-mix(in srgb, var(--amber) 14%, transparent); border-radius: 10px; padding: 10px 12px">
+                <span style="font-weight: 700; color: var(--amber)">You stepped in:</span> {{ e.text }}
+                <span style="color: var(--muted)"> (reaches the agent at its next step)</span>
+            </div>
+
             <div v-else-if="e.type === 'error'" style="font-size: 13px; color: var(--red)">{{ e.text }}</div>
             <div v-else-if="e.type === 'usage'" class="mono" style="font-size: 11px; color: var(--muted)">{{ ((e.tokens_in ?? 0) / 1000).toFixed(1) }}k in · {{ ((e.tokens_out ?? 0) / 1000).toFixed(1) }}k out</div>
             <div v-else style="font-size: 12px; color: var(--muted)">{{ e.text ?? e.type }}</div>

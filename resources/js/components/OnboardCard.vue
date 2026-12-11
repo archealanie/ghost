@@ -12,6 +12,8 @@ const path = ref('');
 const scan = ref(null);
 const busy = ref(false);
 const error = ref('');
+const gitInit = ref(true);
+const index = ref(true);
 
 async function doScan() {
     error.value = '';
@@ -30,9 +32,9 @@ async function onboard() {
     busy.value = true;
     error.value = '';
     try {
-        await store.onboard(path.value.trim(), null, 'claude', scan.value?.trust_required ?? false);
-        emit('done');
-        if (router.currentRoute.value.path !== '/') router.push('/');
+        const created = await store.onboard(path.value.trim(), null, 'claude', scan.value?.trust_required ?? false, gitInit.value && !scan.value?.stack?.includes('git'), index.value);
+        emit('done', created);
+        if (!['/', '/request'].includes(router.currentRoute.value.path)) router.push('/');
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -68,6 +70,14 @@ async function onboard() {
             <div v-if="scan.trust_required" class="card" style="padding: 10px 12px; border-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--panel)); font-size: 13px">
                 This folder ships Claude Code settings that run automatically in headless mode:
                 <span class="mono">{{ scan.trust_files.join(', ') }}</span>. Onboarding confirms you trust them.
+            </div>
+            <div style="display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px">
+                <label v-if="!scan.stack.includes('git')" style="display: flex; gap: 8px; align-items: center; cursor: pointer">
+                    <input v-model="gitInit" type="checkbox" style="width: 18px; height: 18px; padding: 0" />Run <span class="mono">git init</span> so every run gets its own branch
+                </label>
+                <label v-if="scan.kind === 'brownfield'" style="display: flex; gap: 8px; align-items: center; cursor: pointer">
+                    <input v-model="index" type="checkbox" style="width: 18px; height: 18px; padding: 0" />Index the codebase now (Architect writes project-context, architecture, standards; you check them)
+                </label>
             </div>
             <div style="display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap">
                 <button class="btn" type="button" @click="scan = null; emit('cancel')">Cancel</button>

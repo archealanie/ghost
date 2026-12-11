@@ -108,6 +108,10 @@ final class WorkflowDefinition
                 'tier' => $s['tier'] ?? null,
                 'writes' => $s['writes'] ?? null,
                 'loop' => isset($s['verdict']) ? $s['verdict']['retry'] : null,
+                'reads' => $s['reads'] ?? [],
+                'split_stories' => (bool) ($s['split_stories'] ?? false),
+                'other_vendor_than' => $s['other_vendor_than'] ?? null,
+                'commit' => (bool) ($s['commit'] ?? false),
             ], $this->steps),
         ];
     }

@@ -37,6 +37,23 @@ class MemoryController extends Controller
         }
     }
 
+    /** Edit a memory file from the dashboard (markdown or the routing policy only). */
+    public function update(Request $request, Project $project, ProjectMemory $memory): JsonResponse
+    {
+        $data = $request->validate([
+            'path' => ['required', 'string', 'max:300', 'regex:/^[\w\-\/. ]+\.(md|yaml)$/'],
+            'content' => ['required', 'string', 'max:200000'],
+        ]);
+
+        try {
+            $memory->put($project, $data['path'], $data['content']);
+        } catch (InvalidArgumentException $e) {
+            abort(422, $e->getMessage());
+        }
+
+        return response()->json(['data' => ['path' => $data['path'], 'saved' => true]]);
+    }
+
     /** Approve or reject a lesson the Tech Writer proposed; approved ones go into .aiw/learnings.md. */
     public function decideLearning(Request $request, Learning $learning, ProjectMemory $memory): JsonResponse
     {

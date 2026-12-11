@@ -34,6 +34,7 @@ export const api = {
     get: (url) => request('GET', url),
     raw: (url) => request('GET', url, undefined, true),
     put: (url, body) => request('PUT', url, body),
+    patch: (url, body) => request('PATCH', url, body),
     delete: (url) => request('DELETE', url),
     post: (url, body) => request('POST', url, body),
 };

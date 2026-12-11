@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AgentController;
+use App\Http\Controllers\Api\AgentRunController;
 use App\Http\Controllers\Api\ApprovalController;
 use App\Http\Controllers\Api\MemoryController;
 use App\Http\Controllers\Api\MetaController;
@@ -24,11 +25,14 @@ Route::prefix('api')->group(function () {
     Route::post('projects/{project}/preview', [WorkRequestController::class, 'preview']);
     Route::get('projects/{project}/memory', [MemoryController::class, 'index']);
     Route::get('projects/{project}/memory/file', [MemoryController::class, 'show']);
+    Route::put('projects/{project}/memory/file', [MemoryController::class, 'update']);
 
     Route::get('requests', [WorkRequestController::class, 'index']);
     Route::get('requests/{workRequest}', [WorkRequestController::class, 'show']);
     Route::post('requests/{workRequest}/{action}', [WorkRequestController::class, 'control'])
         ->whereIn('action', ['pause', 'resume', 'stop', 'message', 'switch']);
+
+    Route::get('runs/{agentRun}', [AgentRunController::class, 'show']);
 
     Route::post('approvals/{approval}/decision', [ApprovalController::class, 'decide']);
     Route::post('learnings/{learning}/decision', [MemoryController::class, 'decideLearning']);

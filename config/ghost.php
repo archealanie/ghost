@@ -101,6 +101,13 @@ return [
         'reviewer' => 'deep', 'qa' => 'standard', 'security' => 'deep', 'writer' => 'fast',
     ],
 
+    // Default engine per agent ("Auto" on the Agents screen). The reviewer still switches vendor when needed.
+    'agent_engines' => [
+        'pm' => 'claude', 'ba' => 'claude', 'architect' => 'claude',
+        'backend' => 'claude', 'frontend' => 'claude', 'devops' => 'codex',
+        'reviewer' => 'codex', 'qa' => 'codex', 'security' => 'claude', 'writer' => 'claude',
+    ],
+
     // Fallback when an engine is rate-limited or unhealthy (plan default: Claude, Codex, Gemini).
     'fallback_order' => ['claude', 'codex', 'gemini'],
 ];

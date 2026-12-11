@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 const props = defineProps({
     approval: { type: Object, required: true },
@@ -11,8 +11,18 @@ const feedback = ref('');
 const busy = ref(false);
 const error = ref('');
 
+// Reject without feedback means something different per gate; feedback always means "redo it this way".
+const LABELS = {
+    final: ['Approve', 'Reject run'],
+    loop: ['Try another round', 'Continue anyway'],
+    review: ['Send back to fix', 'Ignore findings'],
+    budget: ['Raise budget and continue', 'Stop run'],
+};
+const labels = computed(() => LABELS[props.approval.kind] ?? ['Approve', 'Reject']);
+const rejectLabel = computed(() => (feedback.value.trim() ? 'Request changes' : labels.value[1]));
+
 async function submit(approved) {
-    if (!approved && !feedback.value.trim() && props.approval.kind !== 'result') {
+    if (!approved && !feedback.value.trim() && !LABELS[props.approval.kind]) {
         error.value = 'Tell Ghost what to change.';
         return;
     }
@@ -44,8 +54,8 @@ async function submit(approved) {
                 <textarea id="gate-feedback" v-model="feedback" rows="2" placeholder="Feedback for the agent (needed to request changes)…" />
                 <p v-if="error" style="margin: 0; color: var(--red); font-size: 13px">{{ error }}</p>
                 <div style="display: flex; gap: 8px; justify-content: flex-end">
-                    <button class="btn" type="button" :disabled="busy" @click="submit(false)">{{ approval.kind === 'result' && !feedback.trim() ? 'Reject' : 'Request changes' }}</button>
-                    <button class="btn btn-p" type="button" :disabled="busy" @click="submit(true)">Approve</button>
+                    <button class="btn" type="button" :disabled="busy" @click="submit(false)">{{ rejectLabel }}</button>
+                    <button class="btn btn-p" type="button" :disabled="busy" @click="submit(true)">{{ labels[0] }}</button>
                 </div>
             </footer>
         </div>

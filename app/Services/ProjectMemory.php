@@ -237,6 +237,16 @@ class ProjectMemory
         return File::get($path);
     }
 
+    /** Overwrite one existing memory file; refuses anything outside .aiw/ and the .obsidian folder. */
+    public function put(Project $project, string $relative, string $content): void
+    {
+        if (str_contains($relative, '..') || str_starts_with($relative, '.obsidian')) {
+            throw new InvalidArgumentException('Not a memory file.');
+        }
+        $this->file($project, $relative); // must exist inside .aiw/
+        File::put($project->memoryPath($relative), $content);
+    }
+
     private function frontMatter(string $title, string $type, array $extra = []): string
     {
         $lines = ['---', 'title: "'.str_replace('"', "'", $title).'"', "type: $type", 'updated: '.now()->toDateString()];

@@ -24,11 +24,10 @@ class AgentSeeder extends Seeder
 
         foreach ($agents as $i => [$key, $name, $role, $phase, $engine, $instructions]) {
             Agent::updateOrCreate(['key' => $key], [
-                'tier' => config("ghost.agent_tiers.$key", 'standard'),
                 'name' => $name,
                 'role' => $role,
                 'phase' => $phase,
-                'default_engine' => $engine,
+                'default_engine' => config("ghost.agent_engines.$key", $engine),
                 'instructions' => $instructions,
                 'sort' => $i,
             ]);

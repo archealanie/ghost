@@ -16,6 +16,8 @@ const NAV = [
     { to: '/activity', label: 'Live activity', d: 'M3 12h4l3-7 4 14 3-7h4' },
     { to: '/agents', label: 'Agents', d: 'M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M20 19v-1a3 3 0 0 0-2-2.8M17 5.3a3 3 0 0 1 0 5.4' },
     { to: '/memory', label: 'Memory', d: 'M6 3h9l3 3v15H6zM9 10h6M9 14h6M9 18h4' },
+    { to: '/runs', label: 'Runs', d: 'M4 6h16M4 12h16M4 18h10' },
+    { to: '/settings', label: 'Settings', d: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' },
 ];
 
 const items = computed(() =>
@@ -40,7 +42,7 @@ const engines = computed(() =>
               { key: 'openai', label: 'OpenAI', auth: 'API key', available: false },
           ],
 );
-const engineDot = (e) => (e.available ? 'var(--green)' : e.configured ? 'var(--amber)' : 'var(--muted)');
+const engineDot = (e) => (!(e.enabled ?? e.available) ? 'var(--muted)' : e.health && !e.health.ok ? 'var(--amber)' : 'var(--green)');
 </script>
 
 <template>
@@ -89,7 +91,7 @@ const engineDot = (e) => (e.available ? 'var(--green)' : e.configured ? 'var(--a
 
         <div style="display: flex; flex-direction: column; gap: 8px; padding: 0 6px">
             <div class="lbl">Engines</div>
-            <div v-for="e in engines" :key="e.key" style="display: flex; align-items: center; gap: 8px; font-size: 13px" :title="e.available ? '' : 'Coming in a later release'">
+            <div v-for="e in engines" :key="e.key" style="display: flex; align-items: center; gap: 8px; font-size: 13px" :title="(e.enabled ?? e.available) ? '' : 'Not configured: set its API key in .env'">
                 <span style="width: 8px; height: 8px; border-radius: 50%" :style="{ background: engineDot(e) }" />
                 <span style="flex-grow: 1">{{ e.label }}</span>
                 <span style="font-size: 11px; color: var(--muted)">{{ e.auth }}</span>

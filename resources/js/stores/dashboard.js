@@ -130,8 +130,10 @@ export const useDashboardStore = defineStore('dashboard', () => {
         }
     }
 
-    async function submitRequest({ body, type = 'auto', engineMode = 'auto' }) {
-        const created = await api.post(`/projects/${projectId.value}/requests`, { body, type, engine_mode: engineMode });
+    async function submitRequest({ body, type = 'auto', engineMode = 'auto', gates = undefined, budget = undefined, agents: agentOverrides = undefined, project = null }) {
+        const pid = project ?? projectId.value;
+        if (pid !== projectId.value) await selectProject(pid);
+        const created = await api.post(`/projects/${pid}/requests`, { body, type, engine_mode: engineMode, gates, budget_tokens: budget, agents: agentOverrides });
         currentRequest.value = { ...created, runs: [], approvals: [] };
         return created;
     }
@@ -151,8 +153,8 @@ export const useDashboardStore = defineStore('dashboard', () => {
 
     const scan = (path) => api.post('/projects/scan', { path });
 
-    async function onboard(path, name = null, engine = 'claude', trust = false) {
-        const created = await api.post('/projects', { path, name, default_engine: engine, trust });
+    async function onboard(path, name = null, engine = 'claude', trust = false, gitInit = false, index = true) {
+        const created = await api.post('/projects', { path, name, default_engine: engine, trust, git_init: gitInit, index });
         await loadProjects();
         await selectProject(created.id);
         return created;

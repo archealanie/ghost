@@ -18,11 +18,46 @@ export const phaseColor = (key) => phaseOf(key)?.color ?? '#8B95FF';
 export const ENGINE_LABELS = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', openai: 'OpenAI' };
 
 export const STEP_TASKS = {
-    analyze: 'Plan the change',
-    implement: 'Implement the approved plan',
+    plan: 'Write the plan',
+    prd: 'Write the PRD and stories',
+    brief: 'Write the brief and stories',
+    spec: 'Write the tech spec',
+    architecture: 'Design the architecture',
+    scaffold: 'Scaffold the project',
+    reproduce: 'Reproduce the bug',
+    implement: 'Implement the story',
     review: 'Review the diff',
     test: 'Run the tests',
+    verify: 'Verify the fix',
+    security: 'Security checks',
+    docs: 'Write the docs',
+    index: 'Index the codebase',
 };
+
+export const STEP_LABELS = {
+    plan: 'Plan', prd: 'PRD', brief: 'Brief', spec: 'Spec', architecture: 'Architecture', scaffold: 'Scaffold', reproduce: 'Reproduce',
+    implement: 'Implement', review: 'Review', test: 'Test', verify: 'Verify', security: 'Security', docs: 'Docs', index: 'Index',
+};
+
+export const AGENT_NAMES = Object.fromEntries(DEFAULT_AGENTS.map((a) => [a.key, a.name]));
+AGENT_NAMES.developer = 'Backend / Frontend Dev';
+
+export const TYPES = {
+    new_project: { name: 'New project', desc: 'Scaffold from an idea. PRD to deployable repo.' },
+    feature: { name: 'Feature', desc: 'Add a capability to an existing codebase.' },
+    adjustment: { name: 'Adjustment', desc: 'Small change to behaviour, copy or UI.' },
+    bugfix: { name: 'Bugfix', desc: 'Reproduce, fix, verify. Failing test first.' },
+};
+
+export const TIER_LABELS = { deep: 'Deep', standard: 'Standard', fast: 'Fast' };
+
+/** Model name for an engine at a tier, from /api/engines. */
+export function modelFor(engines, engine, tier) {
+    const e = engines.find((x) => x.key === engine);
+    const t = e?.tiers?.[tier];
+    if (!t) return tier;
+    return t.model ?? (t.effort ? `${t.effort} effort` : 'default');
+}
 
 /** Status words → colour token, as in the mockup. */
 export function tone(status) {
