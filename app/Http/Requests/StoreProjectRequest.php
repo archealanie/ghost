@@ -19,6 +19,8 @@ class StoreProjectRequest extends FormRequest
             'name' => ['nullable', 'string', 'max:120'],
             'default_engine' => ['nullable', 'string', Rule::in(array_keys(config('ghost.engines')))],
             'trust' => ['sometimes', 'boolean'],
+            'git_init' => ['sometimes', 'boolean'],
+            'index' => ['sometimes', 'boolean'],
         ];
     }
 }

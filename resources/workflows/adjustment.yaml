@@ -1,0 +1,55 @@
+name: Adjustment
+description: Small change to behaviour, copy or UI.
+track: quick
+steps:
+  - id: spec
+    agent: pm
+    task: >-
+      Write a one-page tech spec for this change: what changes, files likely touched,
+      acceptance criteria (Given/When/Then), and whether it touches auth, input handling,
+      uploads or queries (end with SECURITY: yes or SECURITY: no) and COMPLEXITY: low|high.
+    reads: [request, project-context, learnings]
+    writes: tech-spec.md
+    gate: plan
+  - id: implement
+    agent: developer
+    mode: edit
+    task: >-
+      Implement the tech spec. Keep the change minimal and follow project conventions. Add or update tests.
+    reads: [tech-spec.md, project-context, learnings]
+    writes: dev-notes.md
+    commit: true
+  - id: review
+    agent: reviewer
+    other_vendor_than: implement
+    task: >-
+      Review the uncommitted diff and the last commit on this branch against the spec's acceptance
+      criteria and project standards. End with VERDICT: PASS or VERDICT: CHANGES and a bullet list.
+    reads: [tech-spec.md, standards, learnings, diff]
+    writes: review.md
+    verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
+  - id: test
+    agent: qa
+    mode: tests
+    task: >-
+      Run the project's test suite and any new tests for this change. End with TESTS: PASS or TESTS: FAIL.
+    reads: [tech-spec.md, diff]
+    writes: test-report.md
+    verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
+  - id: security
+    agent: security
+    when: security_sensitive
+    task: >-
+      Check the diff for OWASP issues, authz gaps, mass assignment, injection and leaked secrets. Rate each finding high/medium/low. End with SECURITY: PASS or SECURITY: FAIL.
+    reads: [tech-spec.md, diff]
+    writes: security.md
+    verdict: { fail: 'SECURITY:\s*FAIL', retry: implement }
+  - id: docs
+    agent: writer
+    tier: fast
+    task: >-
+      Write a one-line changelog entry and a conventional commit message for this change. Propose up to 3 lessons for .aiw/learnings.md under a "## Lessons" heading, one bullet each, only if something was learned.
+    reads: [tech-spec.md, review.md, diff]
+    writes: changelog.md
+    commit: true
+gate: merge

@@ -8,4 +8,5 @@ enum RunStatus: string
     case Running = 'running';
     case Succeeded = 'succeeded';
     case Failed = 'failed';
+    case Stopped = 'stopped';
 }

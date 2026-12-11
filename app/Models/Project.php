@@ -27,6 +27,11 @@ class Project extends Model
         return $this->hasMany(WorkRequest::class);
     }
 
+    public function learnings(): HasMany
+    {
+        return $this->hasMany(Learning::class);
+    }
+
     public function latestRequest(): HasOne
     {
         return $this->hasOne(WorkRequest::class)->latestOfMany();

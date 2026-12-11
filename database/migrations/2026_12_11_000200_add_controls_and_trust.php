@@ -20,9 +20,29 @@ return new class extends Migration
             $table->boolean('pause_requested')->default(false)->after('status');
             $table->string('pending_step', 32)->nullable()->after('pause_requested');
             $table->text('pending_feedback')->nullable()->after('pending_step');
+            $table->json('gates')->nullable()->after('engine_mode');
+            $table->json('overrides')->nullable()->after('gates');
+            $table->unsignedInteger('budget_tokens')->nullable()->after('overrides');
+            $table->json('state')->nullable()->after('summary');
+        });
+
+        Schema::table('agents', function (Blueprint $table) {
+            $table->string('tier', 16)->nullable()->after('default_engine');
+            $table->boolean('enabled')->default(true)->after('tier');
+        });
+
+        Schema::create('learnings', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('project_id')->constrained()->cascadeOnDelete();
+            $table->foreignId('work_request_id')->nullable()->constrained()->nullOnDelete();
+            $table->text('text');
+            $table->string('status', 16)->default('pending');
+            $table->timestamps();
+            $table->index(['project_id', 'status']);
         });
 
         Schema::table('agent_runs', function (Blueprint $table) {
+            $table->unsignedSmallInteger('story')->nullable()->after('step');
             $table->string('model', 64)->nullable()->after('engine');
             $table->string('tier', 16)->nullable()->after('model');
             $table->string('session_id')->nullable()->after('tier');
@@ -34,8 +54,10 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::table('agent_runs', fn (Blueprint $t) => $t->dropColumn(['model', 'tier', 'session_id', 'pid', 'cost_usd', 'artifact']));
-        Schema::table('work_requests', fn (Blueprint $t) => $t->dropColumn(['workflow', 'branch', 'base_branch', 'pause_requested', 'pending_step', 'pending_feedback']));
+        Schema::dropIfExists('learnings');
+        Schema::table('agents', fn (Blueprint $t) => $t->dropColumn(['tier', 'enabled']));
+        Schema::table('agent_runs', fn (Blueprint $t) => $t->dropColumn(['story', 'model', 'tier', 'session_id', 'pid', 'cost_usd', 'artifact']));
+        Schema::table('work_requests', fn (Blueprint $t) => $t->dropColumn(['workflow', 'branch', 'base_branch', 'pause_requested', 'pending_step', 'pending_feedback', 'gates', 'overrides', 'budget_tokens', 'state']));
         Schema::table('projects', fn (Blueprint $t) => $t->dropColumn(['kind', 'trusted_at']));
     }
 };

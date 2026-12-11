@@ -1,0 +1,68 @@
+name: Feature
+description: Add a capability to an existing codebase.
+track: medium
+steps:
+  - id: brief
+    agent: ba
+    task: >-
+      Write a feature brief with user stories. Each story starts with a "## Story N: <title>" heading and has
+      acceptance criteria in Given/When/Then, the files and endpoints it touches, and "Security: yes|no".
+      End with COMPLEXITY: low|high.
+    reads: [request, project-context, learnings]
+    writes: brief.md
+    split_stories: true
+    gate: plan
+  - id: architecture
+    agent: architect
+    task: >-
+      Write the architecture delta only: new tables, endpoints and affected modules, as an ADR with
+      Context, Decision and Consequences. Embed the relevant schema and endpoints into each story where needed.
+    reads: [brief.md, stories, architecture, project-context]
+    writes: adr
+    gate: architecture
+  - id: implement
+    agent: developer
+    mode: edit
+    per_story: true
+    task: >-
+      Implement this story with tests, following the architecture delta and project conventions.
+    reads: [story, adr, project-context, learnings]
+    writes: dev-notes.md
+    commit: true
+  - id: review
+    agent: reviewer
+    per_story: true
+    other_vendor_than: implement
+    task: >-
+      Review this story's diff against its acceptance criteria and standards. End with VERDICT: PASS or VERDICT: CHANGES.
+    reads: [story, standards, learnings, diff]
+    writes: review.md
+    verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
+  - id: test
+    agent: qa
+    mode: tests
+    per_story: true
+    task: >-
+      Write test cases from the story's acceptance criteria if missing, run the suite. End with TESTS: PASS or TESTS: FAIL.
+    reads: [story, diff]
+    writes: test-report.md
+    verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
+  - id: security
+    agent: security
+    per_story: true
+    when: story_security
+    task: >-
+      OWASP checks, authz review and secrets scan for this story's diff. End with SECURITY: PASS or SECURITY: FAIL.
+    reads: [story, diff]
+    writes: security.md
+    verdict: { fail: 'SECURITY:\s*FAIL', retry: implement }
+  - id: docs
+    agent: writer
+    tier: fast
+    mode: docs
+    task: >-
+      Update the changelog and docs for this feature. Propose up to 3 lessons under "## Lessons" only if something was learned.
+    reads: [brief.md, adr, diff]
+    writes: changelog.md
+    commit: true
+gate: merge

@@ -13,8 +13,8 @@ class AgentRun extends Model
     use HasFactory;
 
     protected $fillable = [
-        'work_request_id', 'agent_id', 'step', 'engine', 'status', 'prompt', 'output',
-        'exit_code', 'tokens_in', 'tokens_out', 'started_at', 'finished_at',
+        'work_request_id', 'agent_id', 'step', 'story', 'engine', 'model', 'tier', 'session_id', 'pid', 'status', 'prompt', 'output',
+        'artifact', 'exit_code', 'tokens_in', 'tokens_out', 'cost_usd', 'started_at', 'finished_at',
     ];
 
     protected function casts(): array
@@ -23,6 +23,7 @@ class AgentRun extends Model
             'status' => RunStatus::class,
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
+            'cost_usd' => 'float',
         ];
     }
 

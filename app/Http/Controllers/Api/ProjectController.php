@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\RequestStatus;
+use App\Enums\RequestType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreProjectRequest;
 use App\Http\Resources\ProjectResource;
@@ -11,6 +13,7 @@ use App\Models\Project;
 use App\Models\WorkRequest;
 use App\Services\DashboardService;
 use App\Services\ProjectOnboarder;
+use App\Workflows\WorkflowRunner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -32,7 +35,7 @@ class ProjectController extends Controller
     private function overview(): array
     {
         $today = now()->startOfDay();
-        $active = WorkRequest::with('project:id,name')->whereIn('status', ['queued', 'running', 'needs_approval', 'paused'])->get();
+        $active = WorkRequest::with('project:id,name')->whereIn('status', RequestStatus::activeValues())->get();
         $waiting = Approval::with('workRequest.project:id,name')->where('status', 'pending')->get();
         $usage = AgentRun::where('created_at', '>=', $today)->selectRaw('COALESCE(SUM(tokens_in),0) as tin, COALESCE(SUM(tokens_out),0) as tout, COALESCE(SUM(cost_usd),0) as cost')->first();
 
@@ -47,14 +50,31 @@ class ProjectController extends Controller
         ];
     }
 
-    public function store(StoreProjectRequest $request, ProjectOnboarder $onboarder): JsonResponse
+    public function store(StoreProjectRequest $request, ProjectOnboarder $onboarder, WorkflowRunner $workflow): JsonResponse
     {
         $project = $onboarder->onboard(
             $request->validated('path'),
             $request->validated('name'),
             $request->validated('default_engine') ?? 'claude',
             $request->boolean('trust'),
+            $request->boolean('git_init'),
         );
+
+        // Brownfield: the architect documents the codebase into .aiw/, then you check it.
+        if ($project->kind === 'brownfield' && $request->boolean('index', true)
+            && $project->workRequests()->whereIn('status', RequestStatus::activeValues())->doesntExist()) {
+            $workRequest = $project->workRequests()->create([
+                'type' => RequestType::Onboarding,
+                'workflow' => 'onboarding',
+                'title' => 'Index '.$project->name,
+                'body' => 'Document this existing codebase into .aiw/ (project-context.md, architecture.md, standards.md).',
+                'engine_mode' => 'auto',
+                'gates' => ['memory' => true],
+                'budget_tokens' => config('ghost.default_budget_tokens'),
+                'status' => RequestStatus::Queued,
+            ]);
+            $workflow->start($workRequest);
+        }
 
         return (new ProjectResource($project))->response()->setStatusCode(201);
     }

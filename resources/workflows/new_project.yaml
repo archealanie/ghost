@@ -1,0 +1,83 @@
+name: New project
+description: Scaffold from an idea. PRD to deployable repo.
+track: full
+steps:
+  - id: plan
+    agent: pm
+    task: >-
+      Turn the request into a plan: goals, scope, epics, milestones, risks. End with COMPLEXITY: low|high.
+    reads: [request, learnings]
+    writes: plan.md
+    gate: plan
+  - id: prd
+    agent: ba
+    task: >-
+      Write the PRD with user stories. Each story starts with "## Story N: <title>" and has acceptance criteria
+      (Given/When/Then) and "Security: yes|no".
+    reads: [plan.md]
+    writes: prd.md
+    split_stories: true
+    gate: plan
+  - id: architecture
+    agent: architect
+    task: >-
+      Write architecture.md: DB schema, API contracts, module boundaries, and an ADR for each key decision.
+      Default stack: Laravel (service classes, form requests, API resources), Vue 3 script setup + Pinia + Router,
+      Tailwind, MySQL, Redis, Docker Compose.
+    reads: [prd.md, stories]
+    writes: architecture
+    gate: architecture
+  - id: scaffold
+    agent: devops
+    mode: infra
+    task: >-
+      Scaffold the project per architecture.md: Laravel, Vue + Vite + Pinia + Router, Tailwind, Docker Compose
+      with PHP, Nginx, MySQL and Redis, .env.example and a CI workflow. Make the test suite runnable.
+    reads: [architecture, project-context]
+    writes: dev-notes.md
+    commit: true
+  - id: implement
+    agent: developer
+    mode: edit
+    per_story: true
+    task: >-
+      Implement this story with tests, following architecture.md.
+    reads: [story, architecture, project-context, learnings]
+    writes: dev-notes.md
+    commit: true
+  - id: review
+    agent: reviewer
+    per_story: true
+    other_vendor_than: implement
+    task: >-
+      Review this story's diff against its acceptance criteria. End with VERDICT: PASS or VERDICT: CHANGES.
+    reads: [story, standards, diff]
+    writes: review.md
+    verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
+  - id: test
+    agent: qa
+    mode: tests
+    per_story: true
+    task: >-
+      Write tests from the acceptance criteria and run the suite. End with TESTS: PASS or TESTS: FAIL.
+    reads: [story, diff]
+    writes: test-report.md
+    verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
+  - id: security
+    agent: security
+    per_story: true
+    when: story_security
+    task: >-
+      OWASP checks, dependency audit and secrets scan for this story. End with SECURITY: PASS or SECURITY: FAIL.
+    reads: [story, diff]
+    writes: security.md
+    verdict: { fail: 'SECURITY:\s*FAIL', retry: implement }
+  - id: docs
+    agent: writer
+    mode: docs
+    task: >-
+      Write the README, API docs and release notes. Propose up to 3 lessons under "## Lessons" only if something was learned.
+    reads: [prd.md, architecture, diff]
+    writes: release-notes.md
+    commit: true
+gate: merge

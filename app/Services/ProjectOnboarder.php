@@ -12,6 +12,12 @@ use Illuminate\Validation\ValidationException;
  */
 class ProjectOnboarder
 {
+    public function __construct(
+        private ProjectMemory $memory,
+        private ProjectIndexer $indexer,
+        private GitService $git,
+    ) {}
+
     /** Files that a non-bare `claude -p` run loads without asking. Cloned repos must be trusted first. */
     public const TRUST_FILES = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json'];
 
@@ -40,7 +46,7 @@ class ProjectOnboarder
         return ['path' => $real, 'kind' => $kind, 'stack' => $stack, 'detected' => $detected, 'trust_required' => $trust !== [], 'trust_files' => $trust];
     }
 
-    public function onboard(string $path, ?string $name = null, string $engine = 'claude', bool $trust = false): Project
+    public function onboard(string $path, ?string $name = null, string $engine = 'claude', bool $trust = false, bool $gitInit = false): Project
     {
         $scan = $this->scan($path);
         $real = $scan['path'];
@@ -49,6 +55,10 @@ class ProjectOnboarder
             throw ValidationException::withMessages(['path' => 'This folder has '.implode(', ', $scan['trust_files']).'. Confirm you trust it before onboarding.']);
         }
 
+        if ($gitInit && ! $this->git->isRepo($real)) {
+            $this->git->init($real);
+            $scan['stack'][] = 'git';
+        }
         $stack = $scan['stack'];
 
         $project = Project::updateOrCreate(['path' => $real], [
@@ -59,7 +69,10 @@ class ProjectOnboarder
             'trusted_at' => $trust ? now() : null,
         ]);
 
-        $this->seedMemory($project, $stack);
+        $this->memory->seed($project, $stack);
+        if ($project->kind === 'brownfield') {
+            $this->indexer->index($project);
+        }
 
         $project->forceFill(['onboarded_at' => now()])->save();
 
@@ -149,25 +162,6 @@ class ProjectOnboarder
         }
 
         return $count;
-    }
-
-    private function seedMemory(Project $project, array $stack): void
-    {
-        File::ensureDirectoryExists($project->memoryPath('decisions'));
-        File::ensureDirectoryExists($project->memoryPath('runs'));
-
-        $files = [
-            'README.md' => "# Ghost memory\n\nThis folder is Ghost's memory for this project. Agents read it before every task.\nEdit freely. Open it in Obsidian if you like.\n\n- `context.md`: what the project is and its conventions\n- `learnings.md`: lessons you approved after past runs\n- `decisions/`: architecture decision records\n- `runs/`: one summary per completed request\n",
-            'context.md' => "# {$project->name}\n\n## Stack\n".implode("\n", array_map(fn ($s) => "- $s", $stack ?: ['unknown']))."\n\n## Conventions\n- (Ghost's architect fills this in on the first run; correct it here.)\n\n## Commands\n- Tests: \n- Lint: \n",
-            'learnings.md' => "# Learnings\n\nApproved lessons from past runs. Agents must follow these.\n",
-        ];
-
-        foreach ($files as $file => $contents) {
-            $target = $project->memoryPath($file);
-            if (! File::exists($target)) {
-                File::put($target, $contents);
-            }
-        }
     }
 
     private function json(string $file): ?array
