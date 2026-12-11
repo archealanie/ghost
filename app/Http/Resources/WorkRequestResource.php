@@ -21,6 +21,7 @@ class WorkRequestResource extends JsonResource
             'current_step' => $this->current_step,
             'summary' => $this->summary,
             'created_at' => $this->created_at?->toIso8601String(),
+            'updated_at' => $this->updated_at?->toIso8601String(),
             'runs' => AgentRunResource::collection($this->whenLoaded('runs')),
             'approvals' => ApprovalResource::collection($this->whenLoaded('approvals')),
         ];

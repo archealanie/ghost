@@ -8,7 +8,7 @@ export class ApiError extends Error {
     }
 }
 
-async function request(method, url, body) {
+async function request(method, url, body, raw = false) {
     const res = await fetch(`/api${url}`, {
         method,
         headers: {
@@ -27,10 +27,13 @@ async function request(method, url, body) {
         throw new ApiError(first ?? data.message ?? `Request failed (${res.status})`, res.status, data.errors ?? {});
     }
 
-    return data.data ?? data;
+    return raw ? data : (data.data ?? data);
 }
 
 export const api = {
     get: (url) => request('GET', url),
+    raw: (url) => request('GET', url, undefined, true),
+    put: (url, body) => request('PUT', url, body),
+    delete: (url) => request('DELETE', url),
     post: (url, body) => request('POST', url, body),
 };

@@ -28,6 +28,14 @@ return [
         ],
     ],
 
+    // Every engine the UI lists. Gemini and OpenAI run on API keys and arrive in a later release.
+    'catalog' => [
+        'claude' => ['label' => 'Claude', 'auth' => 'CLI login', 'available' => true],
+        'codex' => ['label' => 'Codex', 'auth' => 'ChatGPT login', 'available' => true],
+        'gemini' => ['label' => 'Gemini', 'auth' => 'API key', 'available' => false, 'configured' => filled(env('GEMINI_API_KEY'))],
+        'openai' => ['label' => 'OpenAI', 'auth' => 'API key', 'available' => false, 'configured' => filled(env('OPENAI_API_KEY'))],
+    ],
+
     // Auto mode: which engine each step prefers. Manual mode uses the request's engine for every step.
     'routing' => [
         'analyze' => 'claude',

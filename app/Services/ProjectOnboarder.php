@@ -12,16 +12,51 @@ use Illuminate\Validation\ValidationException;
  */
 class ProjectOnboarder
 {
-    public function onboard(string $path, ?string $name = null, string $engine = 'claude'): Project
+    /** Files that a non-bare `claude -p` run loads without asking. Cloned repos must be trusted first. */
+    public const TRUST_FILES = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json'];
+
+    /**
+     * What Ghost sees in a folder before onboarding it.
+     *
+     * @return array{path: string, kind: string, stack: list<string>, detected: list<array{title: string, detail: string, tone: string}>, trust_required: bool, trust_files: list<string>}
+     */
+    public function scan(string $path): array
     {
         $real = $this->resolve($path);
-
         $stack = $this->detectStack($real);
+        $kind = $this->detectKind($real);
+        $trust = array_values(array_filter(self::TRUST_FILES, fn ($f) => File::exists("$real/$f")));
+
+        $detected = [
+            ['title' => $kind === 'greenfield' ? 'Greenfield: empty folder' : 'Brownfield: existing code', 'detail' => $kind === 'greenfield' ? 'New project workflow' : $this->countFiles($real).' source files', 'tone' => 'accent'],
+            ['title' => 'Stack', 'detail' => $stack ? implode(', ', $stack) : 'not detected', 'tone' => $stack ? 'green' : 'muted'],
+            ['title' => 'Git', 'detail' => in_array('git', $stack, true) ? 'repository found, runs go on aiw/* branches' : 'not a repo: Ghost runs git init first', 'tone' => in_array('git', $stack, true) ? 'green' : 'amber'],
+            ['title' => 'Memory', 'detail' => File::isDirectory("$real/.aiw") ? '.aiw/ exists, kept as is' : '.aiw/ will be created', 'tone' => 'green'],
+        ];
+        if ($trust) {
+            $detected[] = ['title' => 'Needs trust', 'detail' => implode(', ', $trust), 'tone' => 'amber'];
+        }
+
+        return ['path' => $real, 'kind' => $kind, 'stack' => $stack, 'detected' => $detected, 'trust_required' => $trust !== [], 'trust_files' => $trust];
+    }
+
+    public function onboard(string $path, ?string $name = null, string $engine = 'claude', bool $trust = false): Project
+    {
+        $scan = $this->scan($path);
+        $real = $scan['path'];
+
+        if ($scan['trust_required'] && ! $trust) {
+            throw ValidationException::withMessages(['path' => 'This folder has '.implode(', ', $scan['trust_files']).'. Confirm you trust it before onboarding.']);
+        }
+
+        $stack = $scan['stack'];
 
         $project = Project::updateOrCreate(['path' => $real], [
             'name' => $name ?: basename($real),
+            'kind' => $scan['kind'],
             'default_engine' => $engine,
             'stack' => $stack,
+            'trusted_at' => $trust ? now() : null,
         ]);
 
         $this->seedMemory($project, $stack);
@@ -90,6 +125,30 @@ class ProjectOnboarder
         }
 
         return $stack;
+    }
+
+    public function detectKind(string $path): string
+    {
+        return $this->countFiles($path, 3) < 3 ? 'greenfield' : 'brownfield';
+    }
+
+    private function countFiles(string $path, ?int $stopAt = null): int
+    {
+        $count = 0;
+        $it = new \RecursiveIteratorIterator(new \RecursiveCallbackFilterIterator(
+            new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+            fn (\SplFileInfo $f) => ! in_array($f->getFilename(), ['.git', '.aiw', 'vendor', 'node_modules', '.idea', '.vscode', 'storage'], true),
+        ));
+        foreach ($it as $file) {
+            if ($file->isFile() && ! str_starts_with($file->getFilename(), '.')) {
+                $count++;
+                if ($stopAt !== null && $count >= $stopAt) {
+                    break;
+                }
+            }
+        }
+
+        return $count;
     }
 
     private function seedMemory(Project $project, array $stack): void
