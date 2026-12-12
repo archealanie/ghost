@@ -7,11 +7,11 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\DecideApprovalRequest;
 use App\Http\Resources\ApprovalResource;
 use App\Models\Approval;
-use App\Workflows\AdjustmentWorkflow;
+use App\Workflows\WorkflowRunner;
 
 class ApprovalController extends Controller
 {
-    public function decide(DecideApprovalRequest $request, Approval $approval, AdjustmentWorkflow $workflow): ApprovalResource
+    public function decide(DecideApprovalRequest $request, Approval $approval, WorkflowRunner $workflow): ApprovalResource
     {
         abort_unless($approval->status === ApprovalStatus::Pending, 409, 'This approval was already decided.');
 

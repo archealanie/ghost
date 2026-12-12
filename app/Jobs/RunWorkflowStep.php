@@ -4,7 +4,7 @@ namespace App\Jobs;
 
 use App\Enums\RequestStatus;
 use App\Models\WorkRequest;
-use App\Workflows\AdjustmentWorkflow;
+use App\Workflows\WorkflowRunner;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Str;
@@ -27,7 +27,7 @@ class RunWorkflowStep implements ShouldQueue
         $this->onQueue(config('ghost.agent_queue', 'agents'));
     }
 
-    public function handle(AdjustmentWorkflow $workflow): void
+    public function handle(WorkflowRunner $workflow): void
     {
         $request = WorkRequest::with('project')->find($this->workRequestId);
 

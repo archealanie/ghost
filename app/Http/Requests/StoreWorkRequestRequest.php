@@ -16,25 +16,37 @@ class StoreWorkRequestRequest extends FormRequest
 
     public function rules(): array
     {
+        $engines = array_keys(config('ghost.engines'));
+
         return [
             'body' => ['required', 'string', 'min:5', 'max:20000'],
             'title' => ['nullable', 'string', 'max:160'],
-            // MVP ships the adjustment workflow; feature/new project come next.
-            'type' => ['nullable', Rule::in(['adjustment'])],
-            'engine_mode' => ['nullable', Rule::in(['auto', ...array_keys(config('ghost.engines'))])],
+            'type' => ['nullable', Rule::in(['auto', 'new_project', 'feature', 'adjustment', 'bugfix'])],
+            'engine_mode' => ['nullable', Rule::in(['auto', ...$engines])],
+            'gates' => ['nullable', 'array'],
+            'gates.*' => ['boolean'],
+            'budget_tokens' => ['nullable', 'integer', 'min:10000', 'max:50000000'],
+            'agents' => ['nullable', 'array'],
+            'agents.*.engine' => ['nullable', Rule::in($engines)],
+            'agents.*.tier' => ['nullable', Rule::in(['deep', 'standard', 'fast'])],
         ];
     }
 
     public function after(): array
     {
         return [function (Validator $validator) {
-            $project = $this->route('project');
-            $busy = $project->workRequests()
-                ->whereIn('status', [RequestStatus::Queued, RequestStatus::Running, RequestStatus::NeedsApproval])
+            $busy = $this->route('project')->workRequests()
+                ->whereIn('status', RequestStatus::activeValues())
                 ->exists();
 
             if ($busy) {
-                $validator->errors()->add('body', 'Ghost is already working on a request in this project. Finish or reject it first.');
+                $validator->errors()->add('body', 'Ghost is already working on a request in this project. Finish, stop or reject it first.');
+            }
+
+            foreach (array_keys($this->input('gates', [])) as $gate) {
+                if (! in_array($gate, ['plan', 'architecture', 'review', 'merge'], true)) {
+                    $validator->errors()->add('gates', "Unknown gate [$gate].");
+                }
             }
         }];
     }

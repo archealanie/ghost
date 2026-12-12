@@ -1,0 +1,14 @@
+name: Onboarding
+description: Index an existing codebase and write its project memory.
+track: index
+steps:
+  - id: index
+    agent: architect
+    task: >-
+      Document this existing project (like BMAD's document-project step). Write three sections, each starting
+      with its file name as a level-1 heading exactly: "# project-context.md" (stack, conventions, patterns,
+      do and don't, domain terms; under about 2,000 tokens), "# architecture.md" (the architecture as it is)
+      and "# standards.md" (coding standards inferred from the code). Use the structure map below.
+    reads: [structure, project-context]
+    writes: onboarding
+gate: memory

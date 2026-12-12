@@ -18,13 +18,18 @@ class CodexEngine extends CliEngine
             ? $task->systemPrompt."\n\n---\n\n".$task->prompt
             : $task->prompt;
 
-        $cmd = [
-            $this->binary(), 'exec', '--json', '--skip-git-repo-check',
-            '-C', $task->workingDirectory,
-            '--sandbox', $task->readOnly ? 'read-only' : ($this->config['sandbox'] ?? 'workspace-write'),
-        ];
-        if (! empty($this->config['model'])) {
-            array_push($cmd, '--model', $this->config['model']);
+        $cmd = [$this->binary(), 'exec'];
+        if ($task->resumeSession) {
+            array_push($cmd, 'resume', $task->resumeSession);
+        }
+        array_push($cmd, '--json', '--skip-git-repo-check', '-C', $task->workingDirectory,
+            '--sandbox', $task->readOnly() ? 'read-only' : ($this->config['edit_sandbox'] ?? 'workspace-write'));
+
+        if ($task->model) {
+            array_push($cmd, '-m', $task->model);
+        }
+        if ($task->effort) {
+            array_push($cmd, '-c', 'model_reasoning_effort="'.$task->effort.'"');
         }
         $cmd[] = $prompt;
 
@@ -36,6 +41,8 @@ class CodexEngine extends CliEngine
         $type = $line['type'] ?? null;
 
         if ($type === 'thread.started') {
+            $this->sessionId = $line['thread_id'] ?? null;
+
             return [['status', ['text' => 'Session started']]];
         }
 

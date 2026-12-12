@@ -20,6 +20,7 @@ class ApprovalResource extends JsonResource
             'status' => $this->status->value,
             'feedback' => $this->feedback,
             'created_at' => $this->created_at?->toIso8601String(),
+            'decided_at' => $this->decided_at?->toIso8601String(),
         ];
     }
 }

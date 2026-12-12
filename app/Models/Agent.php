@@ -10,7 +10,12 @@ class Agent extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['key', 'name', 'role', 'phase', 'default_engine', 'instructions', 'sort'];
+    protected $fillable = ['key', 'name', 'role', 'phase', 'default_engine', 'tier', 'enabled', 'instructions', 'sort'];
+
+    protected function casts(): array
+    {
+        return ['enabled' => 'boolean'];
+    }
 
     public function runs(): HasMany
     {

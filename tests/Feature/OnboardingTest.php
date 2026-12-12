@@ -35,20 +35,30 @@ class OnboardingTest extends TestCase
             ->assertJsonPath('data.name', 'shop')
             ->assertJsonPath('data.stack', ['laravel', 'vue', 'tailwind']);
 
-        $this->assertFileExists($this->root.'/shop/.aiw/context.md');
+        $this->assertFileExists($this->root.'/shop/.aiw/project-context.md');
         $this->assertFileExists($this->root.'/shop/.aiw/learnings.md');
-        $this->assertDirectoryExists($this->root.'/shop/.aiw/decisions');
-        $this->assertStringContainsString('- laravel', File::get($this->root.'/shop/.aiw/context.md'));
+        $this->assertFileExists($this->root.'/shop/.aiw/.gitignore');
+        $this->assertDirectoryExists($this->root.'/shop/.aiw/adr');
+        $this->assertStringContainsString('- laravel', File::get($this->root.'/shop/.aiw/project-context.md'));
+        // Managed pointer block for every CLI.
+        foreach (['CLAUDE.md', 'AGENTS.md', 'GEMINI.md'] as $file) {
+            $this->assertStringContainsString('.aiw/project-context.md', File::get($this->root."/shop/$file"));
+        }
     }
 
     public function test_it_keeps_existing_memory_files(): void
     {
         File::ensureDirectoryExists($this->root.'/shop/.aiw');
-        File::put($this->root.'/shop/.aiw/context.md', 'mine');
+        File::put($this->root.'/shop/.aiw/project-context.md', 'mine');
+        File::put($this->root.'/shop/CLAUDE.md', "# My rules\n");
 
-        $this->postJson('/api/projects', ['path' => $this->root.'/shop'])->assertCreated();
+        $this->postJson('/api/projects', ['path' => $this->root.'/shop', 'index' => false])->assertCreated();
+        $this->postJson('/api/projects', ['path' => $this->root.'/shop', 'index' => false])->assertCreated();
 
-        $this->assertSame('mine', File::get($this->root.'/shop/.aiw/context.md'));
+        $this->assertSame('mine', File::get($this->root.'/shop/.aiw/project-context.md'));
+        $claude = File::get($this->root.'/shop/CLAUDE.md');
+        $this->assertStringStartsWith('# My rules', $claude);
+        $this->assertSame(1, substr_count($claude, 'ghost:begin'));
     }
 
     public function test_it_rejects_folders_outside_the_projects_root(): void

@@ -1,0 +1,57 @@
+name: Bugfix
+description: Reproduce, fix, verify. Failing test first.
+track: quick
+steps:
+  - id: reproduce
+    agent: qa
+    mode: tests
+    task: >-
+      Reproduce the bug. Write a failing automated test that shows it, run it, and report the failure.
+      Add a short tech spec: likely cause, files likely touched, acceptance criteria.
+      End with SECURITY: yes or SECURITY: no (does the fix touch auth, input handling, uploads or queries?).
+    reads: [request, project-context, learnings]
+    writes: tech-spec.md
+    gate: plan
+    commit: true
+  - id: implement
+    agent: developer
+    mode: edit
+    task: >-
+      Fix the bug so the failing test passes. Do not weaken or delete the test.
+    reads: [tech-spec.md, project-context, learnings]
+    writes: dev-notes.md
+    commit: true
+  - id: review
+    agent: reviewer
+    other_vendor_than: implement
+    task: >-
+      Review the fix against the spec. End with VERDICT: PASS or VERDICT: CHANGES and a bullet list.
+    reads: [tech-spec.md, standards, learnings, diff]
+    writes: review.md
+    verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
+  - id: verify
+    agent: qa
+    mode: tests
+    tier: fast
+    task: >-
+      Run the full test suite. End with TESTS: PASS or TESTS: FAIL.
+    reads: [tech-spec.md, diff]
+    writes: test-report.md
+    verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
+  - id: security
+    agent: security
+    when: security_sensitive
+    task: >-
+      Check the fix for security issues. End with SECURITY: PASS or SECURITY: FAIL.
+    reads: [tech-spec.md, diff]
+    writes: security.md
+    verdict: { fail: 'SECURITY:\s*FAIL', retry: implement }
+  - id: docs
+    agent: writer
+    tier: fast
+    task: >-
+      Write a one-line changelog entry and a conventional commit message. Propose up to 3 lessons under "## Lessons" only if something was learned.
+    reads: [tech-spec.md, diff]
+    writes: changelog.md
+    commit: true
+gate: merge

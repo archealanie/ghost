@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\WorkRequest;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\WorkRequest */
+/** @mixin WorkRequest */
 class WorkRequestResource extends JsonResource
 {
     public function toArray(Request $request): array
@@ -16,11 +17,29 @@ class WorkRequestResource extends JsonResource
             'type' => $this->type->value,
             'title' => $this->title,
             'body' => $this->body,
+            'type_label' => $this->type->label(),
+            'workflow' => $this->workflow,
             'engine_mode' => $this->engine_mode,
+            'gates' => $this->gates,
+            'overrides' => $this->overrides,
+            'budget_tokens' => $this->budget_tokens,
             'status' => $this->status->value,
+            'pause_requested' => (bool) $this->pause_requested,
             'current_step' => $this->current_step,
+            'branch' => $this->branch,
+            'base_branch' => $this->base_branch,
+            'stories' => $this->stateValue('stories', []),
+            'story' => (int) $this->stateValue('story', 0),
+            'complexity' => $this->stateValue('complexity'),
+            'security_sensitive' => (bool) $this->stateValue('flags.security'),
+            'messages_pending' => count($this->stateValue('messages', [])),
+            'project' => $this->whenLoaded('project', fn () => ['id' => $this->project->id, 'name' => $this->project->name]),
+            'runs_count' => $this->whenCounted('runs'),
+            'tokens' => $this->when(isset($this->tokens_in_sum), fn () => (int) $this->tokens_in_sum + (int) $this->tokens_out_sum),
+            'cost_usd' => $this->when(isset($this->cost_sum), fn () => round((float) $this->cost_sum, 2)),
             'summary' => $this->summary,
             'created_at' => $this->created_at?->toIso8601String(),
+            'updated_at' => $this->updated_at?->toIso8601String(),
             'runs' => AgentRunResource::collection($this->whenLoaded('runs')),
             'approvals' => ApprovalResource::collection($this->whenLoaded('approvals')),
         ];
