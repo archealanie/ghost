@@ -4,9 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Engines\EngineManager;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\UpdateSettingsRequest;
 use App\Http\Resources\AgentResource;
 use App\Jobs\RunHealthCheck;
 use App\Models\Agent;
+use App\Services\EngineAuth;
+use App\Services\GhostSettings;
 use App\Services\HealthCheck;
 use App\Workflows\WorkflowDefinition;
 use Illuminate\Http\JsonResponse;
@@ -28,12 +31,15 @@ class MetaController extends Controller
         return AgentResource::collection($agents);
     }
 
-    public function engines(EngineManager $engines, HealthCheck $health): JsonResponse
+    public function engines(EngineManager $engines, HealthCheck $health, EngineAuth $auth): JsonResponse
     {
         $checked = collect($health->last()['engines'] ?? [])->keyBy('key');
+        $cli = $auth->keys();
 
         return response()->json(['data' => collect($engines->catalog())->map(fn ($e) => $e + [
             'health' => $checked[$e['key']] ?? null,
+            // null: not a CLI sign-in engine, or not checked yet.
+            'login' => in_array($e['key'], $cli, true) ? $auth->statusFor($e['key']) : null,
         ])->values()]);
     }
 
@@ -42,20 +48,32 @@ class MetaController extends Controller
         return response()->json(['data' => collect(WorkflowDefinition::all())->map->toArray()->values()]);
     }
 
-    /** Settings screen: everything is read from config/.env; secrets are never sent. */
-    public function settings(EngineManager $engines, HealthCheck $health): JsonResponse
+    /**
+     * Settings screen. `values`/`defaults`: what you can change (and the config/.env value it falls
+     * back to). `fixed`: what is set by the stack or by design and only shown. Secrets are never sent.
+     */
+    public function settings(EngineManager $engines, HealthCheck $health, GhostSettings $settings): JsonResponse
     {
         return response()->json(['data' => [
+            'values' => $settings->values(),
+            'defaults' => $settings->defaults(),
+            'changed' => array_keys($settings->overrides()),
             'engines' => $engines->catalog(),
-            'fallback_order' => config('ghost.fallback_order'),
-            'agent_tiers' => config('ghost.agent_tiers'),
-            'gates' => config('ghost.gates'),
-            'default_budget_tokens' => config('ghost.default_budget_tokens'),
-            'max_fix_rounds' => config('ghost.max_fix_rounds'),
-            'agent_timeout' => config('ghost.agent_timeout'),
-            'projects_roots' => config('ghost.projects_roots'),
+            'fixed' => [
+                // Not a setting: Ghost only suggests git text, the user runs git.
+                'git' => 'suggest_only',
+                'projects_roots' => config('ghost.projects_roots'),
+                'jail' => (bool) config('ghost.jail.enabled'),
+            ],
             'health' => $health->last(),
         ]]);
+    }
+
+    public function updateSettings(UpdateSettingsRequest $request, GhostSettings $settings): JsonResponse
+    {
+        $settings->update($request->validated());
+
+        return $this->settings(app(EngineManager::class), app(HealthCheck::class), $settings);
     }
 
     public function runHealth(): JsonResponse

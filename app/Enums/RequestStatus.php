@@ -12,6 +12,8 @@ enum RequestStatus: string
     case Failed = 'failed';
     case Rejected = 'rejected';
     case Stopped = 'stopped';
+    // Queued behind the project's active request on purpose ("Queue as new request"); starts when that one completes.
+    case Waiting = 'waiting';
 
     public function isActive(): bool
     {

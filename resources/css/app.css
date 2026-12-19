@@ -3,12 +3,13 @@
 @source '../../storage/framework/views/*.php';
 @source '../js/**/*.vue';
 
-/* Design tokens and primitives ported 1:1 from the approved mockup (AI Workforce dashboard canvas). */
+/* Design tokens and primitives ported 1:1 from the approved mockup (AI Workforce dashboard canvas).
+   Accent: Azure. --info is the running / in-progress colour (violet), kept apart from the accent and from green (done). */
 :root { color-scheme: dark; }
 body { margin: 0; }
 .aiw { font-family: Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.45; }
-.aiw-dark { --bg:#0A0D14; --panel:#10141D; --panel2:#161B27; --border:#232A3A; --text:#E7EAF0; --muted:#98A2B5; --accent:#8B95FF; --accentText:#0A0D14; --blue:#60A5FA; --amber:#F2B544; --green:#34D399; --red:#F87171; --code:#0C1018; color-scheme: dark; }
-.aiw-light { --bg:#F5F6F8; --panel:#FFFFFF; --panel2:#F0F2F6; --border:#DCE1EA; --text:#111522; --muted:#536074; --accent:#4F46E5; --accentText:#FFFFFF; --blue:#1D4ED8; --amber:#9A4D00; --green:#047857; --red:#B91C1C; --code:#F7F8FA; color-scheme: light; }
+.aiw-dark { --bg:#0A0D14; --panel:#10141D; --panel2:#161B27; --border:#232A3A; --text:#E7EAF0; --muted:#98A2B5; --accent:#3B9EFF; --accentText:#0A0D14; --info:#A78BFA; --amber:#F2B544; --green:#34D399; --red:#F87171; --code:#0C1018; color-scheme: dark; }
+.aiw-light { --bg:#F5F6F8; --panel:#FFFFFF; --panel2:#F0F2F6; --border:#DCE1EA; --text:#111522; --muted:#536074; --accent:#0B6BCB; --accentText:#FFFFFF; --info:#6D28D9; --amber:#9A4D00; --green:#047857; --red:#B91C1C; --code:#F7F8FA; color-scheme: light; }
 .aiw .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
 .aiw .btn { font: inherit; font-size: 13px; font-weight: 500; padding: 0 14px; min-height: 40px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; box-sizing: border-box; }
 .aiw .btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -25,7 +26,7 @@ body { margin: 0; }
 .hub { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 12%, transparent), 0 0 60px color-mix(in srgb, var(--accent) 35%, transparent); }
 .flow { stroke-dasharray: 6 6; animation: aiwdash .5s linear infinite; }
 @keyframes aiwdash { to { stroke-dashoffset: -12; } }
-.aipill { background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(90deg, #38BDF8, #8B95FF, #F472B6, #38BDF8) border-box; background-size: 100% 100%, 300% 100%; border: 1px solid transparent; animation: aiwshine 2.4s linear infinite; box-shadow: 0 2px 8px rgba(139,149,255,.25); }
+.aipill { background: linear-gradient(var(--panel), var(--panel)) padding-box, linear-gradient(90deg, #38BDF8, #3B9EFF, #F472B6, #38BDF8) border-box; background-size: 100% 100%, 300% 100%; border: 1px solid transparent; animation: aiwshine 2.4s linear infinite; box-shadow: 0 2px 8px rgba(59,158,255,.25); }
 @keyframes aiwshine { to { background-position: 0 0, 300% 0; } }
 .sled { animation: aiwled 1.1s ease-in-out infinite alternate; }
 @keyframes aiwled { from { opacity: .75; transform: scale(.9); } to { opacity: 1; transform: scale(1.2); } }
@@ -40,3 +41,11 @@ body { margin: 0; }
 .spin { animation: aiwspin 18s linear infinite; }
 @keyframes aiwspin { to { transform: rotate(360deg); } }
 .orgwrap { container-type: inline-size; }
+
+/* Organization status strip: a spinner and a sliding bar while Ghost is working. */
+/* Clockwise loader: the coloured arc (top + right) leads, so the direction reads at a glance. */
+.busy-spinner { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid; animation: aiwspin .8s linear infinite; box-sizing: border-box; }
+.busy-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; border-radius: 2px; animation: aiwslide 1.4s ease-in-out infinite; }
+@keyframes aiwslide { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+/* With reduced motion the bar stops, but the loader still turns slowly: it is the only sign Ghost is working. */
+@media (prefers-reduced-motion: reduce) { .busy-bar { animation: none; } .busy-spinner { animation-duration: 1.6s; } }

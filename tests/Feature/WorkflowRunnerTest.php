@@ -7,99 +7,11 @@ use App\Models\Approval;
 use App\Models\Learning;
 use App\Models\Project;
 use App\Models\WorkRequest;
-use Database\Seeders\AgentSeeder;
-use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
-use Tests\Support\FakeCli;
-use Tests\TestCase;
+use Tests\Support\WorkflowTestCase;
 
-class WorkflowRunnerTest extends TestCase
+class WorkflowRunnerTest extends WorkflowTestCase
 {
-    use RefreshDatabase;
-
-    private Project $project;
-
-    private string $dir;
-
-    /** @var list<array{bin: string, cmd: array}> */
-    private array $calls = [];
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->seed(AgentSeeder::class);
-        config(['ghost.engines.gemini.enabled' => false, 'ghost.engines.openai.enabled' => false]);
-
-        $this->dir = sys_get_temp_dir().'/ghost-wf-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/.aiw/runs');
-        File::put($this->dir.'/.aiw/project-context.md', '# ctx');
-        $this->project = Project::create(['name' => 'demo', 'path' => $this->dir, 'kind' => 'brownfield']);
-    }
-
-    protected function tearDown(): void
-    {
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
-    }
-
-    /**
-     * Each step id gets a queue of outputs; the step is found from the prompt's task line.
-     *
-     * @param  array<string, list<string>>  $outputs
-     */
-    private function fakeAgents(array $outputs = []): void
-    {
-        $defaults = [
-            'spec' => 'Spec: edit app/Foo.php. SECURITY: no COMPLEXITY: low',
-            'review' => 'VERDICT: PASS',
-            'test' => 'TESTS: PASS',
-            'docs' => "Changelog: renamed.\n\n## Lessons\n- Keep labels in lang files\n- Run pint before commit",
-            'brief' => "# Brief\n## Story 1: Add export button\nGiven... Security: no\n## Story 2: Export API\nGiven... Security: yes\nCOMPLEXITY: low",
-            'architecture' => "# Export endpoint\nContext... Decision... Consequences...",
-            'index' => "# project-context.md\nLaravel app.\n# architecture.md\nMVC.\n# standards.md\nPSR-12.",
-        ];
-
-        FakeCli::fake(function (string $bin, array $cmd) use (&$outputs, $defaults) {
-            $this->calls[] = ['bin' => $bin, 'cmd' => $cmd];
-            $prompt = $bin === 'claude' ? ($cmd[2] ?? '') : (string) end($cmd);
-            $step = $this->stepFromPrompt($prompt);
-            $outputs[$step] ??= [];
-            $text = array_shift($outputs[$step]) ?? $defaults[$step] ?? "Done with $step.";
-
-            return match ($bin) {
-                'claude' => FakeCli::claudeStream($text),
-                'codex' => FakeCli::codexStream($text),
-                default => '',
-            };
-        });
-    }
-
-    private function stepFromPrompt(string $prompt): string
-    {
-        return match (true) {
-            str_contains($prompt, 'one-page tech spec') => 'spec',
-            str_contains($prompt, 'feature brief') => 'brief',
-            str_contains($prompt, 'architecture delta') => 'architecture',
-            str_contains($prompt, 'Document this existing project') => 'index',
-            str_contains($prompt, 'Review ') => 'review',
-            str_contains($prompt, 'TESTS: PASS') => 'test',
-            str_contains($prompt, 'OWASP') => 'security',
-            str_contains($prompt, 'changelog') => 'docs',
-            default => 'implement',
-        };
-    }
-
-    private function steps(int $id): array
-    {
-        return WorkRequest::find($id)->runs()->orderBy('id')->pluck('step')->all();
-    }
-
-    private function approve(string $kind, bool $approved = true, ?string $feedback = null): void
-    {
-        $approval = Approval::where('kind', $kind)->where('status', 'pending')->latest('id')->firstOrFail();
-        $this->postJson("/api/approvals/{$approval->id}/decision", array_filter(['approved' => $approved, 'feedback' => $feedback], fn ($v) => $v !== null))->assertOk();
-    }
-
     public function test_adjustment_runs_every_step_with_plan_and_final_gates(): void
     {
         $this->fakeAgents();
@@ -118,28 +30,32 @@ class WorkflowRunnerTest extends TestCase
         $engines = WorkRequest::find($id)->runs()->orderBy('id')->pluck('engine', 'step');
         $this->assertNotSame($engines['implement'], $engines['review']);
 
-        $this->approve('final');
+        $this->approve('handoff');
         $request = WorkRequest::find($id);
         $this->assertSame(RequestStatus::Completed, $request->status);
         $this->assertFileExists($this->dir."/.aiw/runs/$id/summary.md");
         $this->assertSame(2, Learning::where('status', 'pending')->count());
     }
 
-    public function test_review_changes_loop_back_and_are_capped_then_ask(): void
+    public function test_review_changes_climb_the_fix_ladder_then_pause_and_never_skip_the_check(): void
     {
-        $this->fakeAgents(['review' => array_fill(0, 6, 'VERDICT: CHANGES - missing null check')]);
+        $this->fakeAgents(['review' => [...array_fill(0, 5, 'VERDICT: CHANGES - missing null check'), 'VERDICT: PASS']]);
 
         $id = $this->postJson("/api/projects/{$this->project->id}/requests", ['body' => 'Rename the Foo label', 'type' => 'adjustment'])->json('data.id');
         $this->approve('plan');
 
-        $runs = WorkRequest::find($id)->runs();
-        // 1 first attempt + 3 fix rounds, then Ghost stops and asks.
-        $this->assertSame(4, (clone $runs)->where('step', 'implement')->count());
-        $this->assertSame(1, Approval::where('kind', 'loop')->where('status', 'pending')->count());
+        // First build, round 1, round 2 (other engine), diagnosis, fix with it, round 4 (other engine again), then pause.
+        $this->assertSame(['spec', 'implement', 'review', 'implement', 'review', 'implement', 'review', 'diagnose', 'implement', 'review', 'implement', 'review'], $this->steps($id));
+        $request = WorkRequest::find($id);
+        $this->assertSame(RequestStatus::Paused, $request->status);
+        $this->assertSame('stuck', $request->stateValue('hold.why'));
+        $this->assertStringContainsString('after 4 fix rounds', $request->summary);
+        $this->assertSame(0, Approval::where('kind', 'loop')->count());
 
-        // Reject without feedback = continue without fixing.
-        $this->approve('loop', false);
-        $this->assertContains('test', $this->steps($id));
+        // "continue" starts fresh rounds; the check passes this time and the run goes on.
+        $this->postJson("/api/projects/{$this->project->id}/chat", ['text' => 'continue'])->assertOk()->assertJsonPath('data.kind', 'continued');
+        $this->assertSame(['implement', 'review', 'test'], array_slice($this->steps($id), 12, 3));
+        $this->assertSame(0, WorkRequest::find($id)->stateValue('loops.implement'));
     }
 
     public function test_review_gate_asks_before_sending_findings_back(): void

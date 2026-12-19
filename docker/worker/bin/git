@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Ghost git shim. Installed ahead of the real git on PATH in the worker image.
+#
+# When GHOST_AGENT=1 (set by CliEngine for every agent CLI it starts), git commands that change
+# history, branches or the remote are refused: the user owns git. Everything else, and every call
+# Ghost itself makes (GHOST_AGENT unset), goes straight to the real git.
+
+REAL_GIT="${GHOST_REAL_GIT:-/usr/bin/git}"
+
+if [ "${GHOST_AGENT:-}" != "1" ]; then
+    exec "$REAL_GIT" "$@"
+fi
+
+refuse() {
+    echo "ghost: 'git $*' is blocked. The user handles git (branches, commits, pushes, resets)." >&2
+    echo "ghost: leave your changes in the working tree and describe them in your summary." >&2
+    exit 1
+}
+
+# Find the subcommand after git's global options (-C <path>, -c <k=v>, --git-dir=..., -p, ...).
+args=("$@")
+i=0
+while [ $i -lt ${#args[@]} ]; do
+    case "${args[$i]}" in
+        -C|-c|--git-dir|--work-tree|--namespace|--exec-path|--config-env|--super-prefix)
+            i=$((i + 2)) ;;
+        -*)
+            i=$((i + 1)) ;;
+        *)
+            break ;;
+    esac
+done
+sub="${args[$i]:-}"
+rest=("${args[@]:$((i + 1))}")
+
+# True when the remaining args contain only options from the given list (or nothing at all).
+only_flags() {
+    local allowed=" $* "
+    for a in "${rest[@]}"; do
+        case "$allowed" in
+            *" $a "*) ;;
+            *) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+case "$sub" in
+    commit|push|pull|merge|rebase|reset|cherry-pick|revert|am|switch|update-ref|filter-branch|filter-repo|replace|clean|init|commit-tree)
+        refuse "$@" ;;
+    symbolic-ref)
+        # One name reads the ref; a second name (or -d) moves or deletes it.
+        names=0
+        for a in "${rest[@]}"; do
+            case "$a" in
+                -d|--delete) refuse "$@" ;;
+                -*) ;;
+                *) names=$((names + 1)) ;;
+            esac
+        done
+        [ $names -le 1 ] && exec "$REAL_GIT" "$@"
+        refuse "$@" ;;
+    checkout)
+        # `git checkout -- <paths>` restores files; anything else switches or creates branches.
+        for a in "${rest[@]}"; do
+            case "$a" in -b|-B|--orphan|--detach|-b*|-B*) refuse "$@" ;; esac
+        done
+        for a in "${rest[@]}"; do
+            [ "$a" = "--" ] && exec "$REAL_GIT" "$@"
+        done
+        refuse "$@" ;;
+    branch)
+        # Listing is fine; creating, renaming, deleting or moving a branch is not.
+        only_flags -a --all -r --remotes -l --list -v -vv --verbose --show-current --no-color --color --contains --merged --no-merged --sort=-committerdate \
+            && exec "$REAL_GIT" "$@"
+        refuse "$@" ;;
+    tag)
+        only_flags -l --list -n && exec "$REAL_GIT" "$@"
+        refuse "$@" ;;
+    stash)
+        case "${rest[0]:-}" in
+            list|show) exec "$REAL_GIT" "$@" ;;
+        esac
+        refuse "$@" ;;
+    worktree)
+        [ "${rest[0]:-}" = "list" ] && exec "$REAL_GIT" "$@"
+        refuse "$@" ;;
+    remote)
+        # Reading remotes is fine; adding, removing or changing them is not.
+        case "${rest[0]:-}" in
+            ""|-v|--verbose|show|get-url) exec "$REAL_GIT" "$@" ;;
+        esac
+        refuse "$@" ;;
+esac
+
+exec "$REAL_GIT" "$@"

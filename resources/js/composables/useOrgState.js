@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import { DEFAULT_AGENTS } from '../lib/agents';
+import { DEFAULT_AGENTS, STEP_AGENTS } from '../lib/agents';
 
 /** Derived view state shared by Organization, Workflow and Agents screens. */
 export function useOrgState(store) {
@@ -20,6 +20,12 @@ export function useOrgState(store) {
         }
         const active = ['queued', 'running', 'needs_approval', 'paused'].includes(store.currentRequest?.status);
         if (!active) for (const k of Object.keys(s)) if (s[k] !== 'failed') s[k] = 'idle';
+        // Agents whose phases you left out of this request: dimmed, they will not run.
+        const phases = store.currentRequest?.phases;
+        if (active && phases) {
+            const picked = new Set(phases.flatMap((p) => STEP_AGENTS[p] ?? []));
+            for (const keys of Object.values(STEP_AGENTS)) for (const k of keys) if (!picked.has(k) && !s[k]) s[k] = 'skipped';
+        }
         return s;
     });
 
@@ -32,7 +38,7 @@ export function useOrgState(store) {
 
     const outputs = computed(() => {
         const req = store.currentRequest;
-        const resultGate = (req?.approvals ?? []).find((a) => a.kind === 'final');
+        const resultGate = (req?.approvals ?? []).find((a) => ['final', 'handoff'].includes(a.kind));
         return {
             pr: req?.status === 'completed' ? 'Ready' : resultGate?.status === 'pending' ? 'In progress' : req?.status === 'failed' ? 'Failed' : 'Pending',
             adr: stepState('architecture', 'spec', 'brief', 'plan', 'index'),
@@ -40,6 +46,14 @@ export function useOrgState(store) {
             secr: stepState('security'),
             docs: stepState('docs'),
         };
+    });
+
+    // Ghost never opens a pull request. With git suggestions on, the run ends with PR text to copy;
+    // with them off it just ends with changes for you to check.
+    const git = computed(() => {
+        const r = store.currentRequest;
+        if (r && typeof r.suggest_git === 'boolean') return r.suggest_git;
+        return store.project?.suggest_git !== false;
     });
 
     const working = computed(() => Object.values(status.value).filter((s) => s === 'working').length);
@@ -52,5 +66,5 @@ export function useOrgState(store) {
 
     const headline = computed(() => (working.value === 0 ? 'Agents are idle' : working.value === 1 ? '1 agent at work' : `${working.value} agents at work`));
 
-    return { names, runs, status, outputs, working, hubStatus, headline, pendingGate };
+    return { names, runs, status, outputs, git, working, hubStatus, headline, pendingGate };
 }

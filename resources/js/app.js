@@ -3,6 +3,7 @@ import { createPinia } from 'pinia';
 import { configureEcho } from '@laravel/echo-vue';
 import App from './App.vue';
 import router from './router';
+import { installNav } from './lib/nav';
 
 configureEcho({
     broadcaster: 'reverb',
@@ -14,4 +15,5 @@ configureEcho({
     enabledTransports: ['ws', 'wss'],
 });
 
+installNav(router);
 createApp(App).use(createPinia()).use(router).mount('#app');

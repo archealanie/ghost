@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useDashboardStore } from '../stores/dashboard';
+import FolderPicker from './FolderPicker.vue';
 
 defineProps({ compact: { type: Boolean, default: false } });
 const emit = defineEmits(['done', 'cancel']);
@@ -14,6 +15,13 @@ const busy = ref(false);
 const error = ref('');
 const gitInit = ref(true);
 const index = ref(true);
+const picking = ref(false);
+
+function picked(folder) {
+    picking.value = false;
+    path.value = folder;
+    doScan();
+}
 
 async function doScan() {
     error.value = '';
@@ -34,7 +42,7 @@ async function onboard() {
     try {
         const created = await store.onboard(path.value.trim(), null, 'claude', scan.value?.trust_required ?? false, gitInit.value && !scan.value?.stack?.includes('git'), index.value);
         emit('done', created);
-        if (!['/', '/request'].includes(router.currentRoute.value.path)) router.push('/');
+        if (router.currentRoute.value.path !== '/') router.push('/');
     } catch (e) {
         error.value = e.message;
     } finally {
@@ -54,6 +62,7 @@ async function onboard() {
         <form style="display: flex; gap: 8px; flex-wrap: wrap" @submit.prevent="doScan">
             <label for="onboard-path" class="sr-only">Folder path</label>
             <input id="onboard-path" v-model="path" class="mono" placeholder="/home/you/projects/my-app" style="flex: 1 1 320px" />
+            <button class="btn" type="button" :disabled="busy" @click="picking = true">Browse…</button>
             <button class="btn btn-p" type="submit" :disabled="busy || !path.trim()">Scan folder</button>
         </form>
         <p v-if="error" style="margin: 0; color: var(--red); font-size: 13px">{{ error }}</p>
@@ -73,7 +82,7 @@ async function onboard() {
             </div>
             <div style="display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px">
                 <label v-if="!scan.stack.includes('git')" style="display: flex; gap: 8px; align-items: center; cursor: pointer">
-                    <input v-model="gitInit" type="checkbox" style="width: 18px; height: 18px; padding: 0" />Run <span class="mono">git init</span> so every run gets its own branch
+                    <input v-model="gitInit" type="checkbox" style="width: 18px; height: 18px; padding: 0" />Run <span class="mono">git init</span> now (only this once: Ghost never commits, branches or pushes)
                 </label>
                 <label v-if="scan.kind === 'brownfield'" style="display: flex; gap: 8px; align-items: center; cursor: pointer">
                     <input v-model="index" type="checkbox" style="width: 18px; height: 18px; padding: 0" />Index the codebase now (Architect writes project-context, architecture, standards; you check them)
@@ -86,5 +95,6 @@ async function onboard() {
                 </button>
             </div>
         </template>
+        <FolderPicker v-if="picking" :start="path.trim()" @pick="picked" @close="picking = false" />
     </section>
 </template>

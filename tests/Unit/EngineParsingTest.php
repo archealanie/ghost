@@ -39,10 +39,12 @@ class EngineParsingTest extends TestCase
         $this->assertSame('ls', $events[1][1]['command']);
 
         Process::assertRan(function ($process) {
-            $cmd = $process->command;
+            $cmd = FakeCli::unwrap($process->command);
 
-            return $cmd[0] === 'claude' && in_array('stream-json', $cmd, true)
-                && in_array('--append-system-prompt', $cmd, true) && $process->path === '/tmp';
+            return $process->command[0] === 'setsid' && $cmd[0] === 'claude' && in_array('stream-json', $cmd, true)
+                && in_array('--append-system-prompt', $cmd, true) && $process->path === '/tmp'
+                && ($process->environment['GHOST_AGENT'] ?? null) === '1'
+                && str_contains($cmd[array_search('--disallowedTools', $cmd, true) + 1], 'Bash(git commit *)');
         });
     }
 
@@ -90,7 +92,7 @@ class EngineParsingTest extends TestCase
         $this->assertSame('All good', $result->output);
         $this->assertSame('g1', $result->sessionId);
         $this->assertSame(['status', 'command', 'message', 'usage'], array_column($events, 0));
-        Process::assertRan(fn ($p) => $p->command[0] === 'gemini' && in_array('plan', $p->command, true) && in_array('pro', $p->command, true));
+        Process::assertRan(fn ($p) => FakeCli::unwrap($p->command)[0] === 'gemini' && in_array('plan', $p->command, true) && in_array('pro', $p->command, true));
     }
 
     public function test_openai_engine_uses_the_responses_api(): void
@@ -142,7 +144,7 @@ class EngineParsingTest extends TestCase
         $this->assertSame('TESTS: PASS', $result->output);
         $this->assertSame(300, $result->tokensIn);
         $this->assertSame(['status', 'command', 'message', 'usage'], array_column($events, 0));
-        Process::assertRan(fn ($p) => $p->command[0] === 'codex' && in_array('read-only', $p->command, true) && in_array('model_reasoning_effort="high"', $p->command, true));
+        Process::assertRan(fn ($p) => FakeCli::unwrap($p->command)[0] === 'codex' && in_array('read-only', $p->command, true) && in_array('model_reasoning_effort="high"', $p->command, true));
     }
 
     public function test_codex_turn_failed_marks_failure(): void

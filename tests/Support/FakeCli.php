@@ -33,13 +33,27 @@ class FakeCli
         return implode("\n", array_map('json_encode', $lines))."\n";
     }
 
+    /** Drop the `setsid -w` process-group wrapper CliEngine puts in front of the CLI. */
+    public static function unwrap(array $command): array
+    {
+        if (($command[0] ?? null) === 'setsid') {
+            $command = array_slice($command, ($command[1] ?? null) === '-w' ? 2 : 1);
+        }
+        // ghost-jail --rw <dir> ... -- <command>
+        if (str_ends_with((string) ($command[0] ?? ''), 'ghost-jail') && ($sep = array_search('--', $command, true)) !== false) {
+            $command = array_slice($command, $sep + 1);
+        }
+
+        return array_values($command);
+    }
+
     /**
      * @param  callable(string $binary, array $command): string|null  $responder  returns stdout for the call
      */
     public static function fake(callable $responder): void
     {
         Process::fake(function (PendingProcess $process) use ($responder) {
-            $command = (array) $process->command;
+            $command = self::unwrap((array) $process->command);
             $out = $responder($command[0] ?? '', $command);
 
             return Process::result(output: $out ?? '');

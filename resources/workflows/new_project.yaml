@@ -13,7 +13,10 @@ steps:
     agent: ba
     task: >-
       Write the PRD with user stories. Each story starts with "## Story N: <title>" and has acceptance criteria
-      (Given/When/Then) and "Security: yes|no".
+      (Given/When/Then) and "Security: yes|no". Keep stories few and substantial: at most 8, each a vertical slice
+      that can be built and tested on its own. Fold small related items (security headers, CORS and CSP; loading,
+      empty and error states) into one story, and keep backend and UI work in separate stories.
+      Write each story as the simplest thing that meets the request: no features, settings or layers the user did not ask for. Give each story the security criteria it needs (who may do it, which input is validated, what must stay private).
     reads: [plan.md]
     writes: prd.md
     split_stories: true
@@ -33,9 +36,12 @@ steps:
     task: >-
       Scaffold the project per architecture.md: Laravel, Vue + Vite + Pinia + Router, Tailwind, Docker Compose
       with PHP, Nginx, MySQL and Redis, .env.example and a CI workflow. Make the test suite runnable.
+      Publish the database port on the host (through a .env variable) so Ghost can reach it.
+      Secure defaults: .env and secrets in .gitignore, debug off outside local, CSRF protection and security headers on.
+      Only what the stories need: no extra services or packages.
     reads: [architecture, project-context]
     writes: dev-notes.md
-    commit: true
+    gate: environment
   - id: implement
     agent: developer
     mode: edit
@@ -44,14 +50,14 @@ steps:
       Implement this story with tests, following architecture.md.
     reads: [story, architecture, project-context, learnings]
     writes: dev-notes.md
-    commit: true
   - id: review
     agent: reviewer
     per_story: true
     other_vendor_than: implement
     task: >-
-      Review this story's diff against its acceptance criteria. End with VERDICT: PASS or VERDICT: CHANGES.
-    reads: [story, standards, diff]
+      Review whether this story is done in the current code: its diff plus the files involved, against its
+      acceptance criteria. The developer's notes say what they did and why; an unchanged file can still be correct. End with VERDICT: PASS or VERDICT: CHANGES.
+    reads: [story, dev-notes.md, standards, diff]
     writes: review.md
     verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
   - id: test
@@ -59,8 +65,9 @@ steps:
     mode: tests
     per_story: true
     task: >-
-      Write tests from the acceptance criteria and run the suite. End with TESTS: PASS or TESTS: FAIL.
-    reads: [story, diff]
+      Write tests from the acceptance criteria, run every check the project has (tests, type check, lint,
+      production build) and exercise the story's behaviour. End with TESTS: PASS or TESTS: FAIL.
+    reads: [story, dev-notes.md, diff]
     writes: test-report.md
     verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
   - id: security
@@ -77,7 +84,7 @@ steps:
     mode: docs
     task: >-
       Write the README, API docs and release notes. Propose up to 3 lessons under "## Lessons" only if something was learned.
+      Finish with a handoff for the user, who does all git themselves, using exactly these level-2 headings: "## Branch" (one branch name, e.g. feat/short-slug), "## Commit message" (one Conventional Commit message), "## PR title" and "## PR body". Do not run git commands that change anything.
     reads: [prd.md, architecture, diff]
     writes: release-notes.md
-    commit: true
-gate: merge
+gate: handoff

@@ -1,94 +1,246 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import CardSave from '../components/CardSave.vue';
 import PageHeader from '../components/PageHeader.vue';
 import { api } from '../lib/api';
-import { ago, tokens } from '../lib/format';
 
-const settings = ref(null);
-const checking = ref(false);
-const GATE_LABELS = { plan: 'Plan and stories (BA)', architecture: 'Architecture and ADRs', review: 'Code review findings', merge: 'Before commit to a branch' };
+/**
+ * Ghost-wide settings. Editable ones are saved over the config/.env defaults (Reset brings the
+ * default back); fixed ones are set by the stack or by design and only shown, with the reason.
+ */
+const data = ref(null);
+const error = ref(''); // loading the page
+// Each card saves its own fields.
+const CARDS = {
+    eng: ['fallback_order'],
+    req: ['gates', 'default_budget_tokens', 'budget_per_story', 'max_stories'],
+    run: ['agent_timeout', 'stop_grace_seconds', 'timezone'],
+};
+const cards = reactive(Object.fromEntries(Object.keys(CARDS).map((c) => [c, { busy: false, saved: false, error: '' }])));
 
-const health = computed(() => Object.fromEntries((settings.value?.health?.engines ?? []).map((e) => [e.key, e])));
+const GATES = [
+    ['design', 'Choose a UI design (new projects)'],
+    ['plan', 'Plan and stories (BA)'],
+    ['architecture', 'Architecture and ADRs'],
+    ['environment', 'Docker and database setup (new projects)'],
+    ['review', 'Code review findings'],
+    ['handoff', 'Ready for you (suggestions card)'],
+];
+const short = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(2)}m` : `${Math.round(n / 1e3)}k`);
+const parse = (v) => {
+    const m = String(v).trim().toLowerCase().match(/^([\d.]+)\s*([km]?)$/);
+    return m ? Math.round(parseFloat(m[1]) * ({ k: 1e3, m: 1e6 }[m[2]] ?? 1)) : NaN;
+};
+const ZONES = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+
+// The form, as text where you type it; toForm/fromForm convert to what the API stores.
+const form = reactive({ fallback_order: [], gates: {}, default_budget_tokens: '', budget_per_story: '', max_stories: '', agent_timeout: '', stop_grace_seconds: '', timezone: '' });
+function toForm(v) {
+    return {
+        fallback_order: [...v.fallback_order],
+        gates: { ...v.gates },
+        default_budget_tokens: short(v.default_budget_tokens),
+        budget_per_story: short(v.budget_per_story),
+        max_stories: String(v.max_stories),
+        agent_timeout: String(Math.round(v.agent_timeout / 60)),
+        stop_grace_seconds: String(v.stop_grace_seconds),
+        timezone: v.timezone,
+    };
+}
+function fromForm() {
+    return {
+        fallback_order: [...form.fallback_order],
+        gates: { ...form.gates },
+        default_budget_tokens: parse(form.default_budget_tokens),
+        budget_per_story: parse(form.budget_per_story),
+        max_stories: Number(form.max_stories),
+        agent_timeout: Math.round(Number(form.agent_timeout) * 60),
+        stop_grace_seconds: Number(form.stop_grace_seconds),
+        timezone: form.timezone.trim(),
+    };
+}
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const defaults = computed(() => data.value?.defaults ?? {});
+const current = computed(() => (data.value ? fromForm() : {}));
+const isDefault = (name) => same(current.value[name], defaults.value[name]);
+const changed = computed(() => (data.value ? Object.keys(form).filter((k) => !same(current.value[k], data.value.values[k])) : []));
+const dirty = (card) => CARDS[card].some((k) => changed.value.includes(k));
+function reset(name) {
+    const f = toForm(defaults.value);
+    form[name] = f[name];
+}
 
 async function load() {
-    settings.value = await api.get('/settings');
+    data.value = await api.get('/settings');
+    Object.assign(form, toForm(data.value.values));
 }
-async function check() {
-    checking.value = true;
-    await api.post('/health');
-    setTimeout(async () => {
-        await load();
-        checking.value = false;
-    }, 4000);
+onMounted(() => load().catch((e) => (error.value = e.message)));
+// Put one card's fields back to what is saved; other cards keep their unsaved edits.
+function discard(card) {
+    const f = toForm(data.value.values);
+    for (const k of CARDS[card]) form[k] = f[k];
+    cards[card].error = '';
 }
-onMounted(load);
+
+async function save(card) {
+    const c = cards[card];
+    const v = current.value;
+    if (card === 'req' && [v.default_budget_tokens, v.budget_per_story].some(Number.isNaN)) return (c.error = 'Budgets are numbers like 800k or 1.2m.');
+    c.error = '';
+    c.busy = true;
+    try {
+        // A value back at its default is sent as null: the override goes and the default applies again.
+        const patch = Object.fromEntries(CARDS[card].filter((k) => changed.value.includes(k)).map((k) => [k, isDefault(k) ? null : v[k]]));
+        data.value = await api.patch('/settings', patch);
+        discard(card);
+        c.saved = true;
+        setTimeout(() => (c.saved = false), 2000);
+    } catch (e) {
+        c.error = e.message;
+    } finally {
+        c.busy = false;
+    }
+}
+
+// Fallback order: move an engine up or down.
+const engine = (key) => data.value?.engines.find((e) => e.key === key) ?? { key, label: key };
+function move(i, by) {
+    const list = form.fallback_order;
+    [list[i], list[i + by]] = [list[i + by], list[i]];
+}
+const status = (e) => (!e.enabled ? ['off', 'var(--muted)'] : e.out_of_quota ? ['out of quota', 'var(--amber)'] : ['on', 'var(--green)']);
 </script>
 
 <template>
-    <main style="flex: 999 1 560px; min-width: 0; padding: 28px 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
-        <PageHeader title="Settings" sub="Read from config/ghost.php and .env. Ghost never stores CLI logins or shows API keys here.">
-            <template #actions><button class="btn btn-p" type="button" :disabled="checking" @click="check">{{ checking ? 'Checking…' : 'Run health check' }}</button></template>
-        </PageHeader>
+    <main style="flex: 999 1 560px; min-width: 0; padding: 28px 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+        <PageHeader title="Settings" sub="Ghost-wide defaults. A project can change approval stops and budget on its Tuning page." />
 
-        <template v-if="settings">
-            <section class="card" aria-label="Engines" style="padding: 18px; display: flex; flex-direction: column; gap: 12px">
-                <div style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap">
-                    <h2 class="lbl" style="margin: 0">Engines and tiers</h2>
-                    <span style="font-size: 12px; color: var(--muted)">{{ settings.health ? `Health checked ${ago(settings.health.checked_at)} · ${settings.health.git ?? 'git missing'}` : 'Health not checked yet' }}</span>
-                </div>
-                <div style="overflow-x: auto">
-                    <table style="width: 100%; border-collapse: collapse; font-size: 13px; min-width: 720px">
-                        <thead>
-                            <tr style="text-align: left; color: var(--muted)">
-                                <th style="padding: 8px; font-weight: 600">Engine</th><th style="padding: 8px; font-weight: 600">Login</th><th style="padding: 8px; font-weight: 600">Health</th>
-                                <th style="padding: 8px; font-weight: 600">Deep</th><th style="padding: 8px; font-weight: 600">Standard</th><th style="padding: 8px; font-weight: 600">Fast</th><th style="padding: 8px; font-weight: 600">Monthly cap</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="e in settings.engines" :key="e.key" style="border-top: 1px solid var(--border)">
-                                <td style="padding: 8px; font-weight: 600">{{ e.label }} <span class="chip" style="font-size: 11px">{{ e.kind }}</span></td>
-                                <td style="padding: 8px; color: var(--muted)">{{ e.auth }}</td>
-                                <td style="padding: 8px">
-                                    <span v-if="!e.enabled" style="color: var(--muted)">off</span>
-                                    <span v-else-if="health[e.key]" :style="{ color: health[e.key].ok ? 'var(--green)' : 'var(--amber)' }">{{ health[e.key].ok ? health[e.key].version ?? 'ok' : health[e.key].detail }}</span>
-                                    <span v-else style="color: var(--muted)">not checked</span>
-                                </td>
-                                <td v-for="t in ['deep', 'standard', 'fast']" :key="t" class="mono" style="padding: 8px; font-size: 12px">
-                                    {{ e.tiers[t] === null ? '—' : e.tiers[t]?.model ?? (e.tiers[t]?.effort ? `${e.tiers[t].effort} effort` : 'default') }}
-                                </td>
-                                <td class="mono" style="padding: 8px; font-size: 12px">{{ e.monthly_budget_usd ? `$${e.spend_usd ?? 0} / $${e.monthly_budget_usd}` : 'plan' }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-                <p style="margin: 0; font-size: 12px; color: var(--muted)">
-                    Sign in once inside the worker: <span class="mono">docker compose exec worker claude</span> and <span class="mono">docker compose exec worker codex login</span>. Gemini and OpenAI turn on when <span class="mono">GEMINI_API_KEY</span> / <span class="mono">OPENAI_API_KEY</span> are set.
-                </p>
-            </section>
+        <p v-if="!data && !error" style="margin: 0; color: var(--muted)">Loading…</p>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
-                <section class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 10px">
-                    <h2 class="lbl" style="margin: 0">Routing</h2>
-                    <div style="font-size: 13px">Fallback order: <span class="mono">{{ settings.fallback_order.join(' → ') }}</span></div>
-                    <div style="display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px">
-                        <template v-for="(tier, agent) in settings.agent_tiers" :key="agent"><span style="color: var(--muted)">{{ agent }}</span><span class="mono">{{ tier }}</span></template>
+        <template v-if="data">
+            <div class="sgrid">
+                <!-- Engines -->
+                <section class="card sec" aria-labelledby="eng-h">
+                    <div class="head">
+                        <h2 id="eng-h" class="lbl">Engine fallback order</h2>
+                        <button v-if="!isDefault('fallback_order')" type="button" class="reset" @click="reset('fallback_order')">Reset</button>
                     </div>
-                    <p style="margin: 0; font-size: 12px; color: var(--muted)">Per project overrides go in <span class="mono">.aiw/config.yaml</span>; per agent on the Agents screen.</p>
+                    <p class="hint">When the routed engine is off, out of quota or over budget, the step goes to the next one in this order.</p>
+                    <ol class="order">
+                        <li v-for="(key, i) in form.fallback_order" :key="key">
+                            <span class="mono n">{{ i + 1 }}</span>
+                            <span style="flex: 1 1 auto; font-weight: 600">{{ engine(key).product ?? engine(key).label }}</span>
+                            <span class="state" :style="{ color: status(engine(key))[1] }">{{ status(engine(key))[0] }}</span>
+                            <button type="button" class="btn mv" :disabled="i === 0" :aria-label="`Move ${engine(key).label} up`" @click="move(i, -1)">↑</button>
+                            <button type="button" class="btn mv" :disabled="i === form.fallback_order.length - 1" :aria-label="`Move ${engine(key).label} down`" @click="move(i, 1)">↓</button>
+                        </li>
+                    </ol>
+                    <p class="hint">Sign-in, models per tier and API budgets: <RouterLink to="/engines">Engines</RouterLink>. Engine per agent: <RouterLink to="/agents">Agents</RouterLink>.</p>
+                    <CardSave :dirty="dirty('eng')" v-bind="cards.eng" @save="save('eng')" @discard="discard('eng')" />
                 </section>
-                <section class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 10px">
-                    <h2 class="lbl" style="margin: 0">Defaults for new requests</h2>
-                    <div v-for="(on, g) in settings.gates" :key="g" style="display: flex; justify-content: space-between; font-size: 13px"><span>{{ GATE_LABELS[g] ?? g }}</span><span :style="{ color: on ? 'var(--amber)' : 'var(--muted)' }">{{ on ? 'stop for approval' : 'auto' }}</span></div>
-                    <div style="display: flex; justify-content: space-between; font-size: 13px; border-top: 1px solid var(--border); padding-top: 8px"><span>Token budget</span><span class="mono">{{ tokens(settings.default_budget_tokens) }}</span></div>
-                    <div style="display: flex; justify-content: space-between; font-size: 13px"><span>Fix rounds before asking you</span><span class="mono">{{ settings.max_fix_rounds }}</span></div>
-                    <div style="display: flex; justify-content: space-between; font-size: 13px"><span>Agent timeout</span><span class="mono">{{ Math.round(settings.agent_timeout / 60) }} min</span></div>
+
+                <!-- New requests -->
+                <section class="card sec" aria-labelledby="req-h">
+                    <div class="head">
+                        <h2 id="req-h" class="lbl">New requests</h2>
+                    </div>
+                    <fieldset class="field">
+                        <legend class="name">Stop for my approval after <button v-if="!isDefault('gates')" type="button" class="reset" @click="reset('gates')">Reset</button></legend>
+                        <label v-for="[id, label] in GATES" :key="id" class="check">
+                            <input v-model="form.gates[id]" type="checkbox" />{{ label }}
+                        </label>
+                    </fieldset>
+                    <div class="row3">
+                        <label class="field">
+                            <span class="name">Token budget <button v-if="!isDefault('default_budget_tokens')" type="button" class="reset" @click.prevent="reset('default_budget_tokens')">Reset</button></span>
+                            <input v-model="form.default_budget_tokens" placeholder="800k" />
+                            <span class="hint">Default {{ short(defaults.default_budget_tokens) }}</span>
+                        </label>
+                        <label class="field">
+                            <span class="name">Extra per story <button v-if="!isDefault('budget_per_story')" type="button" class="reset" @click.prevent="reset('budget_per_story')">Reset</button></span>
+                            <input v-model="form.budget_per_story" placeholder="500k" />
+                            <span class="hint">Added for each build story</span>
+                        </label>
+                        <label class="field">
+                            <span class="name">Max stories <button v-if="!isDefault('max_stories')" type="button" class="reset" @click.prevent="reset('max_stories')">Reset</button></span>
+                            <input v-model="form.max_stories" type="number" min="1" max="50" />
+                            <span class="hint">Small ones are merged to fit</span>
+                        </label>
+                    </div>
+                    <CardSave :dirty="dirty('req')" v-bind="cards.req" @save="save('req')" @discard="discard('req')" />
                 </section>
-                <section class="card" style="padding: 18px; display: flex; flex-direction: column; gap: 10px">
-                    <h2 class="lbl" style="margin: 0">Project folders</h2>
-                    <div v-for="r in settings.projects_roots" :key="r" class="mono" style="font-size: 12px">{{ r }}</div>
-                    <div v-if="!settings.projects_roots.length" style="color: var(--red); font-size: 13px">GHOST_PROJECTS_ROOT is not set.</div>
-                    <p style="margin: 0; font-size: 12px; color: var(--muted)">Bind-mounted at the same path in app and worker. Change it in <span class="mono">.env</span> and restart the stack.</p>
+
+                <!-- Runs -->
+                <section class="card sec" aria-labelledby="run-h">
+                    <div class="head"><h2 id="run-h" class="lbl">Runs</h2></div>
+                    <div class="row3">
+                        <label class="field">
+                            <span class="name">Step timeout <button v-if="!isDefault('agent_timeout')" type="button" class="reset" @click.prevent="reset('agent_timeout')">Reset</button></span>
+                            <span class="unit"><input v-model="form.agent_timeout" type="number" min="1" max="360" /> min</span>
+                            <span class="hint">Longest one agent step may run</span>
+                        </label>
+                        <label class="field">
+                            <span class="name">Stop grace <button v-if="!isDefault('stop_grace_seconds')" type="button" class="reset" @click.prevent="reset('stop_grace_seconds')">Reset</button></span>
+                            <span class="unit"><input v-model="form.stop_grace_seconds" type="number" min="1" max="60" /> s</span>
+                            <span class="hint">Ctrl+C → SIGTERM → SIGKILL, this far apart</span>
+                        </label>
+                        <label class="field">
+                            <span class="name">Time zone <button v-if="!isDefault('timezone')" type="button" class="reset" @click.prevent="reset('timezone')">Reset</button></span>
+                            <input v-model="form.timezone" list="zones" />
+                            <datalist id="zones"><option v-for="z in ZONES" :key="z" :value="z" /></datalist>
+                            <span class="hint">For times in the app and quota resets</span>
+                        </label>
+                    </div>
+                    <CardSave :dirty="dirty('run')" v-bind="cards.run" @save="save('run')" @discard="discard('run')" />
+                </section>
+
+                <!-- Fixed -->
+                <section class="card sec locked" aria-labelledby="fix-h">
+                    <div class="head">
+                        <h2 id="fix-h" class="lbl"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg> Fixed</h2>
+                    </div>
+                    <div class="fx">
+                        <div class="name">Git: suggest only</div>
+                        <div class="hint">By design. Ghost never branches, commits, pushes, resets or stashes; agents run with a git shim that refuses those commands, and a run pauses if HEAD moves anyway. You get branch, commit and PR text to copy.</div>
+                    </div>
+                    <div class="fx">
+                        <div class="name">Project folders</div>
+                        <div v-for="r in data.fixed.projects_roots" :key="r" class="mono" style="font-size: 12px">{{ r }}</div>
+                        <div v-if="!data.fixed.projects_roots.length" style="color: var(--red); font-size: 13px">GHOST_PROJECTS_ROOT is not set.</div>
+                        <div class="hint">Mounted into the containers. Change <span class="mono">GHOST_PROJECTS_ROOT</span> in <span class="mono">.env</span>, then restart the stack.</div>
+                    </div>
+                    <div class="fx">
+                        <div class="name">Agent jail: {{ data.fixed.jail ? 'on' : 'off' }}</div>
+                        <div class="hint">Each agent can open only its own project folder. Set by <span class="mono">GHOST_AGENT_JAIL</span> in <span class="mono">.env</span>.</div>
+                    </div>
                 </section>
             </div>
         </template>
+
+        <p v-if="error" role="alert" style="margin: 0; color: var(--red); font-size: 13px">{{ error }}</p>
     </main>
 </template>
+
+<style scoped>
+.sgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; align-items: start; }
+.sec { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.head .lbl { margin: 0; display: inline-flex; align-items: center; gap: 6px; }
+.hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.field { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.field input { width: 100%; box-sizing: border-box; }
+.row3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px; }
+.check { display: flex; gap: 10px; align-items: center; font-size: 13px; min-height: 28px; cursor: pointer; }
+.check input { width: 16px; height: 16px; padding: 0; }
+.unit { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.reset { font: inherit; font-size: 11.5px; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.order li { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 12px; border-radius: 10px; background: var(--panel2); font-size: 13px; }
+.order .n { color: var(--muted); width: 14px; }
+.state { font-size: 12px; font-weight: 600; }
+.mv { min-height: 28px; min-width: 32px; padding: 0; }
+.locked { background: color-mix(in srgb, var(--panel2) 50%, var(--panel)); }
+.fx { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
+.fx:first-of-type { border-top: 0; padding-top: 0; }
+</style>

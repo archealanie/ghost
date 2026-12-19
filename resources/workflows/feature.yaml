@@ -7,6 +7,9 @@ steps:
     task: >-
       Write a feature brief with user stories. Each story starts with a "## Story N: <title>" heading and has
       acceptance criteria in Given/When/Then, the files and endpoints it touches, and "Security: yes|no".
+      Keep stories few: at most 8, each a vertical slice; fold small related items into one story and keep
+      backend and UI work in separate stories.
+      Write each story as the simplest thing that meets the request: no features, settings or layers the user did not ask for. Give each story the security criteria it needs (who may do it, which input is validated, what must stay private).
       End with COMPLEXITY: low|high.
     reads: [request, project-context, learnings]
     writes: brief.md
@@ -28,14 +31,14 @@ steps:
       Implement this story with tests, following the architecture delta and project conventions.
     reads: [story, adr, project-context, learnings]
     writes: dev-notes.md
-    commit: true
   - id: review
     agent: reviewer
     per_story: true
     other_vendor_than: implement
     task: >-
-      Review this story's diff against its acceptance criteria and standards. End with VERDICT: PASS or VERDICT: CHANGES.
-    reads: [story, standards, learnings, diff]
+      Review whether this story is done in the current code: its diff plus the files involved, against its
+      acceptance criteria and standards. The developer's notes say what they did and why; an unchanged file can still be correct. End with VERDICT: PASS or VERDICT: CHANGES.
+    reads: [story, dev-notes.md, standards, learnings, diff]
     writes: review.md
     verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
   - id: test
@@ -43,8 +46,9 @@ steps:
     mode: tests
     per_story: true
     task: >-
-      Write test cases from the story's acceptance criteria if missing, run the suite. End with TESTS: PASS or TESTS: FAIL.
-    reads: [story, diff]
+      Write test cases from the story's acceptance criteria if missing, run every check the project has (tests,
+      type check, lint, production build) and exercise the story's behaviour. End with TESTS: PASS or TESTS: FAIL.
+    reads: [story, dev-notes.md, diff]
     writes: test-report.md
     verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
   - id: security
@@ -62,7 +66,7 @@ steps:
     mode: docs
     task: >-
       Update the changelog and docs for this feature. Propose up to 3 lessons under "## Lessons" only if something was learned.
+      Finish with a handoff for the user, who does all git themselves, using exactly these level-2 headings: "## Branch" (one branch name, e.g. feat/short-slug), "## Commit message" (one Conventional Commit message), "## PR title" and "## PR body". Do not run git commands that change anything.
     reads: [brief.md, adr, diff]
     writes: changelog.md
-    commit: true
-gate: merge
+gate: handoff

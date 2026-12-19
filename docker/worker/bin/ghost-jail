@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Ghost jail: run a command that can only open the folders it is given.
+
+    ghost-jail --rw <dir> [--rw <dir>...] [--ro <dir>...] -- <command> [args...]
+
+Uses Linux Landlock (no root, no namespaces): the kernel refuses every file outside the --rw
+folders (read and write) and the --ro folders (read and execute). The limit is inherited by every
+child process and cannot be lifted, so an agent CLI and every shell command it runs stay in the
+project folder. On kernels with Landlock ABI 6+, the command also cannot signal processes outside
+its own run (other agents, the queue worker).
+
+Landlock also stops the command from reading other processes' memory or environment
+(/proc/<pid>/environ of the queue worker), because those checks follow ptrace rules.
+
+Without Landlock the jail refuses to run (exit 126) unless GHOST_JAIL_OPTIONAL=1.
+    ghost-jail --check   prints the Landlock ABI version (0 = not available).
+"""
+
+import ctypes
+import os
+import struct
+import sys
+
+SYS_CREATE_RULESET, SYS_ADD_RULE, SYS_RESTRICT_SELF = 444, 445, 446
+PR_SET_NO_NEW_PRIVS = 38
+RULE_PATH_BENEATH = 1
+CREATE_RULESET_VERSION = 1 << 0
+SCOPE_SIGNAL = 1 << 1
+
+EXECUTE, WRITE_FILE, READ_FILE, READ_DIR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+REFER, TRUNCATE, IOCTL_DEV = 1 << 13, 1 << 14, 1 << 15
+FILE_RIGHTS = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV
+READ_RIGHTS = EXECUTE | READ_FILE | READ_DIR
+
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+
+
+def fail(message, code=126):
+    print(f"ghost-jail: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def abi():
+    version = libc.syscall(SYS_CREATE_RULESET, None, ctypes.c_size_t(0), ctypes.c_uint32(CREATE_RULESET_VERSION))
+    return max(int(version), 0)
+
+
+def handled_rights(version):
+    rights = (1 << 13) - 1  # ABI 1: execute .. make_sym
+    if version >= 2:
+        rights |= REFER
+    if version >= 3:
+        rights |= TRUNCATE
+    if version >= 5:
+        rights |= IOCTL_DEV
+    return rights
+
+
+def parse(argv):
+    rw, ro, i = [], [], 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            return rw, ro, argv[i + 1:]
+        if arg in ("--rw", "--ro") and i + 1 < len(argv):
+            (rw if arg == "--rw" else ro).append(argv[i + 1])
+            i += 2
+            continue
+        fail(f"unexpected argument {arg!r}. Usage: ghost-jail --rw DIR [--ro DIR] -- COMMAND", 2)
+    fail("no command given. Usage: ghost-jail --rw DIR [--ro DIR] -- COMMAND", 2)
+
+
+def add_rule(ruleset, path, rights):
+    try:
+        fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+    except OSError:
+        return  # a folder that does not exist here grants nothing
+    try:
+        if not os.path.isdir(path):
+            rights &= FILE_RIGHTS
+        attr = ctypes.create_string_buffer(struct.pack("=Qi", rights, fd), 12)
+        if libc.syscall(SYS_ADD_RULE, ctypes.c_int(ruleset), ctypes.c_int(RULE_PATH_BENEATH), attr, ctypes.c_uint32(0)) != 0:
+            fail(f"could not allow {path}: {os.strerror(ctypes.get_errno())}")
+    finally:
+        os.close(fd)
+
+
+def main(argv):
+    if argv[:1] == ["--check"]:
+        print(abi())
+        return 0
+
+    rw, ro, command = parse(argv)
+    if not command:
+        fail("no command given", 2)
+
+    version = abi()
+    if version < 1:
+        if os.environ.get("GHOST_JAIL_OPTIONAL") == "1":
+            print("ghost-jail: Landlock is not available; running WITHOUT the folder limit.", file=sys.stderr)
+            os.execvp(command[0], command)
+        fail("Landlock is not available in this kernel, so agents cannot be limited to the project folder. "
+             "Set GHOST_AGENT_JAIL=false to run without it.")
+
+    handled = handled_rights(version)
+    if version >= 6:
+        attr = struct.pack("=QQQ", handled, 0, SCOPE_SIGNAL)
+    else:
+        attr = struct.pack("=Q", handled)
+    buf = ctypes.create_string_buffer(attr, len(attr))
+    ruleset = libc.syscall(SYS_CREATE_RULESET, buf, ctypes.c_size_t(len(attr)), ctypes.c_uint32(0))
+    if ruleset < 0:
+        fail(f"could not create the rule set: {os.strerror(ctypes.get_errno())}")
+
+    for path in rw:
+        add_rule(int(ruleset), path, handled)
+    for path in ro:
+        add_rule(int(ruleset), path, READ_RIGHTS & handled)
+
+    if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        fail(f"could not set no_new_privs: {os.strerror(ctypes.get_errno())}")
+    if libc.syscall(SYS_RESTRICT_SELF, ctypes.c_int(int(ruleset)), ctypes.c_uint32(0)) != 0:
+        fail(f"could not apply the folder limit: {os.strerror(ctypes.get_errno())}")
+    os.close(int(ruleset))
+
+    try:
+        os.execvp(command[0], command)
+    except OSError as e:
+        fail(f"{command[0]}: {e.strerror}", 127)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

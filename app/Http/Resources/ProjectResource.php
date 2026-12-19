@@ -2,10 +2,13 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Project;
+use App\Services\ProjectEnvironment;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\File;
 
-/** @mixin \App\Models\Project */
+/** @mixin Project */
 class ProjectResource extends JsonResource
 {
     private function memoryFileCount(): int
@@ -15,7 +18,7 @@ class ProjectResource extends JsonResource
             return 0;
         }
 
-        return collect(\Illuminate\Support\Facades\File::allFiles($dir))->filter(fn ($f) => $f->getExtension() === 'md')->count();
+        return collect(File::allFiles($dir))->filter(fn ($f) => $f->getExtension() === 'md')->count();
     }
 
     public function toArray(Request $request): array
@@ -25,10 +28,15 @@ class ProjectResource extends JsonResource
             'name' => $this->name,
             'path' => $this->path,
             'default_engine' => $this->default_engine,
+            'default_phases' => $this->default_phases,
+            'run_defaults' => $this->run_defaults,
+            'suggest_git' => (bool) ($this->suggest_git ?? true),
+            'ui_template' => $this->ui_template,
             'stack' => $this->stack ?? [],
             'kind' => $this->kind,
             'onboarded_at' => $this->onboarded_at?->toIso8601String(),
             'trusted' => $this->trusted_at !== null,
+            'environment' => ProjectEnvironment::summary($this->environment),
             'runs_count' => $this->whenCounted('workRequests'),
             'memory_files' => $this->memoryFileCount(),
             'latest_request' => $this->whenLoaded('latestRequest', fn () => $this->latestRequest ? [

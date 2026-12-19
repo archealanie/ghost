@@ -71,10 +71,93 @@ class OnboardingTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_browse_starts_at_the_projects_root_and_lists_subfolders(): void
+    {
+        File::ensureDirectoryExists($this->root.'/api/.git');
+        File::ensureDirectoryExists($this->root.'/.hidden');
+        File::ensureDirectoryExists($this->root.'/node_modules');
+        File::put($this->root.'/notes.txt', 'not a folder');
+        $this->postJson('/api/projects', ['path' => $this->root.'/shop', 'index' => false])->assertCreated();
+
+        $root = realpath($this->root);
+        $this->getJson('/api/projects/browse')
+            ->assertOk()
+            ->assertJsonPath('data.path', $root)
+            ->assertJsonPath('data.parent', null)
+            ->assertJsonPath('data.dirs', [
+                ['name' => 'api', 'path' => "$root/api", 'git' => true, 'onboarded' => false],
+                ['name' => 'shop', 'path' => "$root/shop", 'git' => false, 'onboarded' => true],
+            ]);
+
+        $this->getJson('/api/projects/browse?path='.urlencode("$root/shop"))
+            ->assertOk()
+            ->assertJsonPath('data.path', "$root/shop")
+            ->assertJsonPath('data.parent', $root);
+    }
+
+    public function test_browse_refuses_folders_outside_the_projects_root(): void
+    {
+        $this->getJson('/api/projects/browse?path='.urlencode($this->root.'/..'))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('path');
+
+        $this->getJson('/api/projects/browse?path='.urlencode($this->root.'/nope'))
+            ->assertUnprocessable();
+    }
+
+    public function test_browse_hides_symlinks_that_leave_the_projects_root(): void
+    {
+        $outside = sys_get_temp_dir().'/ghost-outside-'.uniqid();
+        File::ensureDirectoryExists($outside);
+        symlink($outside, $this->root.'/escape');
+
+        try {
+            $names = collect($this->getJson('/api/projects/browse')->assertOk()->json('data.dirs'))->pluck('name');
+            $this->assertNotContains('escape', $names);
+        } finally {
+            File::deleteDirectory($outside);
+        }
+    }
+
     public function test_it_rejects_missing_folders(): void
     {
         $this->postJson('/api/projects', ['path' => $this->root.'/nope'])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('path');
+    }
+
+    public function test_a_second_root_such_as_the_playground_is_listed_next_to_the_projects_root(): void
+    {
+        $playground = sys_get_temp_dir().'/ghost-playground-'.uniqid();
+        File::ensureDirectoryExists($playground.'/try-ghost');
+        config(['ghost.projects_roots' => [$this->root, $playground]]);
+
+        try {
+            $roots = $this->getJson('/api/projects/browse')->assertOk()->assertJsonPath('data.path', null)->json('data.dirs');
+            $this->assertSame([realpath($this->root), realpath($playground)], array_column($roots, 'path'));
+
+            $this->getJson('/api/projects/browse?path='.urlencode($playground))
+                ->assertOk()
+                ->assertJsonPath('data.parent', '')
+                ->assertJsonPath('data.dirs.0.name', 'try-ghost');
+        } finally {
+            File::deleteDirectory($playground);
+        }
+    }
+
+    public function test_new_folder_is_made_inside_a_root_with_a_plain_name_only(): void
+    {
+        $this->postJson('/api/projects/folders', ['parent' => $this->root, 'name' => 'test-app_1'])
+            ->assertCreated()
+            ->assertJsonPath('data.name', 'test-app_1')
+            ->assertJsonPath('data.path', realpath($this->root).'/test-app_1');
+        $this->assertDirectoryExists($this->root.'/test-app_1');
+
+        $this->postJson('/api/projects/folders', ['parent' => $this->root, 'name' => 'test-app_1'])->assertJsonValidationErrors('name');
+        foreach (['../escape', '.hidden', 'a/b', ''] as $bad) {
+            $this->postJson('/api/projects/folders', ['parent' => $this->root, 'name' => $bad])->assertJsonValidationErrors('name');
+        }
+        $this->postJson('/api/projects/folders', ['parent' => sys_get_temp_dir(), 'name' => 'outside'])->assertJsonValidationErrors('path');
+        $this->assertDirectoryDoesNotExist(sys_get_temp_dir().'/outside');
     }
 }

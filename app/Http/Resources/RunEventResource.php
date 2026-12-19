@@ -2,10 +2,11 @@
 
 namespace App\Http\Resources;
 
+use App\Models\RunEvent;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Models\RunEvent */
+/** @mixin RunEvent */
 class RunEventResource extends JsonResource
 {
     public function toArray(Request $request): array

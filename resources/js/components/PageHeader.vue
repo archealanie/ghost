@@ -1,7 +1,16 @@
 <script setup>
 import { useTheme } from '../composables/useTheme';
+import BackLink from './BackLink.vue';
 
-defineProps({ title: { type: String, required: true }, sub: { type: String, default: '' }, size: { type: Number, default: 24 } });
+defineProps({
+    title: { type: String, required: true },
+    sub: { type: String, default: '' },
+    size: { type: Number, default: 24 },
+    // Where Back goes when you did not dig in from another page: { to, label }. None = no Back then.
+    back: { type: Object, default: null },
+    // The page puts its own Back above a detail it shows (see BackLink).
+    noBack: { type: Boolean, default: false },
+});
 const { themeLabel, toggle } = useTheme();
 </script>
 
@@ -18,4 +27,6 @@ const { themeLabel, toggle } = useTheme();
             <slot name="actions" />
         </div>
     </header>
+    <!-- Below the title, right above what you dug into -->
+    <BackLink v-if="!noBack" :fallback="back" />
 </template>

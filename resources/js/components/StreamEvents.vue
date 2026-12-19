@@ -66,6 +66,10 @@ const rows = computed(() =>
 
             <div v-else-if="e.type === 'error'" style="font-size: 13px; color: var(--red)">{{ e.text }}</div>
             <div v-else-if="e.type === 'usage'" class="mono" style="font-size: 11px; color: var(--muted)">{{ ((e.tokens_in ?? 0) / 1000).toFixed(1) }}k in · {{ ((e.tokens_out ?? 0) / 1000).toFixed(1) }}k out</div>
+            <!-- Red status: the git guard (agent moved HEAD or the branch) or Stop (which signal ended the agent). -->
+            <div v-else-if="e.tone === 'red'" role="status" style="font-size: 13px; font-weight: 600; color: var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); border-radius: 8px; padding: 6px 10px">
+                {{ e.text }}<span v-if="e.signal" class="mono" style="font-weight: 400"> · {{ e.signal }}</span>
+            </div>
             <div v-else style="font-size: 12px; color: var(--muted)">{{ e.text ?? e.type }}</div>
         </div>
     </div>

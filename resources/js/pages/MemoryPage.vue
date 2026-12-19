@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import DocTemplates from '../components/DocTemplates.vue';
 import { useDashboardStore } from '../stores/dashboard';
 import { api } from '../lib/api';
 import { ago } from '../lib/format';
@@ -127,6 +128,8 @@ onMounted(async () => {
                 <div style="display: flex; gap: 6px"><button class="btn" type="button" @click="decide(l, false)">Reject</button><button class="btn btn-p" type="button" @click="decide(l, true)">Approve</button></div>
             </div>
         </section>
+
+        <DocTemplates :project="store.project" />
 
         <div v-if="!store.project" class="card" style="padding: 18px; color: var(--muted)">Onboard a project first; its memory appears here.</div>
 

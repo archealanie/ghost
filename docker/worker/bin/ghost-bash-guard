@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Ghost bash guard: a Claude Code PreToolUse hook that refuses dangerous shell commands.
+
+Claude sends the Bash call as JSON on stdin ({"tool_input": {"command": "..."}}). Exit code 2
+blocks the call and shows the reason (stderr) to the agent, which then works another way.
+
+This is a safety net against mistakes, not the security boundary: ghost-jail (Landlock) is what
+keeps an agent inside its project folder. The guard stops the obvious damage inside that folder
+and the things the jail does not cover (root, other machines, publishing, Docker).
+
+    ghost-bash-guard --test "<command>"   prints the reason a command is refused, or "allowed".
+"""
+
+import json
+import os
+import re
+import shlex
+import sys
+
+WRAPPERS = {"env", "nohup", "time", "command", "exec", "nice", "ionice", "stdbuf", "builtin", "then", "do", "else", "!", "{"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+INTERPRETERS = SHELLS | {"python", "python3", "node", "perl", "ruby", "php"}
+DANGER_TARGETS = {"/", "/*", "~", "~/", "~/*", "$HOME", "$HOME/", "${HOME}", "${HOME}/", ".", "./", "./*", "..", "../", "*", ".*", "/home", "/usr", "/etc", "/var", "/tmp"}
+
+RULES = {
+    "root": "Agents never get root. Do the work without sudo/su, or tell the user the command to run.",
+    "remote": "Agents do not connect to other machines (ssh, scp, nc...). Tell the user instead.",
+    "docker": "Ghost does not run Docker or Kubernetes. Put the exact command in your summary for the user to run.",
+    "system": "System commands (shutdown, mount, mkfs, systemctl...) are not allowed.",
+    "kill": "Do not kill processes by name or every process (pkill, killall, kill -1). Kill only a PID you started.",
+    "publish": "Publishing or pushing to a registry or GitHub is the user's job. Describe it in your summary.",
+    "download_exec": "Do not pipe a download into a shell or interpreter. Download the file, read it, then run it if it is safe.",
+    "rm": "That rm would delete the project, your home or the system. Delete specific paths inside the project instead.",
+    "chmod": "Recursive permission or owner changes outside a project subfolder are not allowed.",
+    "dd": "Writing to a device with dd is not allowed.",
+    "secrets": "Agents do not read CLI login files or dump the environment.",
+    "schedule": "Agents do not schedule jobs (crontab, at).",
+}
+
+
+def segments(command):
+    """Split a command line into simple commands (argv lists) on ; && || | & ( )."""
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:
+        tokens = command.split()
+    out, cur = [], []
+    for tok in tokens:
+        if tok and set(tok) <= set(";&|()"):
+            if cur:
+                out.append((cur, tok))
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        out.append((cur, ""))
+    return out
+
+
+def program(argv):
+    """The real program of a simple command, skipping VAR=x prefixes and wrappers like env/nohup/timeout."""
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok):
+            i += 1
+            continue
+        name = os.path.basename(tok)
+        if name in WRAPPERS:
+            i += 1
+            while i < len(argv) and argv[i].startswith("-"):
+                i += 1
+            continue
+        if name in ("timeout", "xargs"):
+            i += 1
+            while i < len(argv) and (argv[i].startswith("-") or re.match(r"^\d+[smhd]?$", argv[i])):
+                i += 1
+            continue
+        return name, argv[i + 1:]
+    return "", []
+
+
+def check_simple(name, args):
+    flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    longs = {a for a in args if a.startswith("--")}
+    plain = [a for a in args if not a.startswith("-")]
+
+    if name in ("sudo", "su", "doas", "pkexec"):
+        return "root"
+    if name in ("ssh", "scp", "sftp", "telnet", "nc", "ncat", "netcat", "socat", "ftp"):
+        return "remote"
+    if name == "rsync" and any(re.match(r"^[^/\s]+:", a) for a in plain):
+        return "remote"
+    if name in ("docker", "docker-compose", "podman", "kubectl", "nerdctl", "helm"):
+        return "docker"
+    if name in ("shutdown", "reboot", "halt", "poweroff", "init", "systemctl", "service", "mount", "umount",
+                "fdisk", "parted", "swapon", "swapoff", "chroot") or name.startswith("mkfs"):
+        return "system"
+    if name in ("pkill", "killall"):
+        return "kill"
+    if name == "kill" and any(a in ("-1", "1") for a in args[-2:]) and not any(a in ("%1",) for a in args):
+        return "kill"
+    if name == "kill" and "--" in args and args[args.index("--") + 1:args.index("--") + 2] == ["-1"]:
+        return "kill"
+    if name in ("npm", "pnpm", "yarn", "bun") and any(a in ("publish", "login", "adduser", "unpublish", "deprecate") for a in plain):
+        return "publish"
+    if name in ("gh", "hub", "glab"):
+        return "publish"
+    if (name == "cargo" and "publish" in plain) or (name == "gem" and "push" in plain) or (name == "twine" and "upload" in plain):
+        return "publish"
+    if name == "rm" and ("r" in flags.lower() or "--recursive" in longs or "--no-preserve-root" in longs):
+        for target in plain:
+            t = target.rstrip("/") or "/"
+            if target in DANGER_TARGETS or t in DANGER_TARGETS or t.startswith("../") or t == "..":
+                return "rm"
+            if t.startswith("/") and t.count("/") <= 2 and not t.startswith("/tmp/"):
+                return "rm"  # top-level folders like /home/x, /var/www
+    if name in ("chmod", "chown", "chgrp") and ("R" in flags or "--recursive" in longs):
+        if any(a.rstrip("/") in ("", "~", "$HOME", ".", "..", "*") or a.startswith("/") or a.startswith("..") for a in plain[1:]):
+            return "chmod"
+    if name == "dd" and any(a.startswith("of=/dev/") and a not in ("of=/dev/null",) for a in args):
+        return "dd"
+    if name in ("printenv",) or (name == "env" and not args) or (name in ("export", "set", "declare") and not plain and not args[1:]):
+        return "secrets"
+    if name in ("crontab", "at", "batch"):
+        return "schedule"
+    return None
+
+
+def check(command):
+    text = command.strip()
+    if re.search(r"(\.claude/\.credentials|\.codex/auth\.json|\.gemini/oauth|/proc/[^\s/]+/environ)", text):
+        return "secrets"
+    # Downloads run straight away: curl ... | sh, sh -c "$(curl ...)", bash <(curl ...), base64 -d | sh
+    # ...but `curl ... | python3 -m json.tool` (a script given by name) is fine: block only when the
+    # interpreter reads its program from the pipe (no script argument, "-" or "-s").
+    if re.search(r"\b(curl|wget|fetch)\b", text) and re.search(
+        r"\|\s*(sudo\s+)?(" + "|".join(sorted(INTERPRETERS)) + r")(\s+-s\b|\s+-(?=\s|$)|\s*$|\s*[;&|)])", text
+    ):
+        return "download_exec"
+    if re.search(r"\b(" + "|".join(sorted(SHELLS)) + r")\s+(-\w+\s+)*[\"']?(\$\(|<\(|`)\s*(curl|wget)", text):
+        return "download_exec"
+    if re.search(r"<\(\s*(curl|wget)\b", text) or re.search(r"base64\s+(-d|--decode)\b[^|;&]*\|\s*(" + "|".join(sorted(SHELLS)) + r")\b", text):
+        return "download_exec"
+
+    for argv, _ in segments(text):
+        name, args = program(argv)
+        rule = check_simple(name, args)
+        if rule:
+            return rule
+        # A shell or interpreter running a string: check that string too (bash -c "sudo ...").
+        if name in SHELLS and "-c" in args:
+            i = args.index("-c")
+            if i + 1 < len(args):
+                inner = check(args[i + 1])
+                if inner:
+                    return inner
+        if name == "eval" and args:
+            inner = check(" ".join(args))
+            if inner:
+                return inner
+    return None
+
+
+def main(argv):
+    if argv[:1] == ["--test"]:
+        rule = check(" ".join(argv[1:]))
+        print(f"refused ({rule}): {RULES[rule]}" if rule else "allowed")
+        return 0
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if (data.get("tool_name") or "Bash") != "Bash":
+        return 0
+    command = (data.get("tool_input") or {}).get("command") or ""
+    rule = check(command)
+    if rule:
+        print(f"Ghost blocked this command: {RULES[rule]}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

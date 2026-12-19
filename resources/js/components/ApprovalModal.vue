@@ -1,5 +1,8 @@
 <script setup>
 import { computed, ref } from 'vue';
+import DesignChoiceCard from './DesignChoiceCard.vue';
+import EnvironmentCard from './EnvironmentCard.vue';
+import HandoffCard from './HandoffCard.vue';
 
 const props = defineProps({
     approval: { type: Object, required: true },
@@ -14,9 +17,10 @@ const error = ref('');
 // Reject without feedback means something different per gate; feedback always means "redo it this way".
 const LABELS = {
     final: ['Approve', 'Reject run'],
-    loop: ['Try another round', 'Continue anyway'],
+    loop: ['Try another round', 'Continue anyway'], // primary on the Needs-you card is Continue anyway
     review: ['Send back to fix', 'Ignore findings'],
     budget: ['Raise budget and continue', 'Stop run'],
+    guard: ['Continue the run', 'Stop the run'],
 };
 const labels = computed(() => LABELS[props.approval.kind] ?? ['Approve', 'Reject']);
 const rejectLabel = computed(() => (feedback.value.trim() ? 'Request changes' : labels.value[1]));
@@ -39,11 +43,14 @@ async function submit(approved) {
 </script>
 
 <template>
-    <div role="dialog" aria-modal="true" :aria-label="approval.title" style="position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg) 70%, transparent)" @click.self="$emit('close')">
+    <HandoffCard v-if="approval.kind === 'handoff'" :approval="approval" :decide="decide" @close="$emit('close')" />
+    <DesignChoiceCard v-else-if="approval.kind === 'design'" :approval="approval" :decide="decide" @close="$emit('close')" />
+    <EnvironmentCard v-else-if="approval.kind === 'environment'" :approval="approval" :decide="decide" @close="$emit('close')" />
+    <div v-else role="dialog" aria-modal="true" :aria-label="approval.title" style="position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg) 70%, transparent)" @click.self="$emit('close')">
         <div class="card" style="width: 100%; max-width: 820px; max-height: 85vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45)">
             <header style="display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border)">
                 <div>
-                    <div class="lbl" style="color: var(--amber)">Gate · {{ approval.kind }}</div>
+                    <div class="lbl" :style="{ color: approval.kind === 'guard' ? 'var(--red)' : 'var(--amber)' }">{{ approval.kind === 'guard' ? 'Git guard' : `Gate · ${approval.kind}` }}</div>
                     <h2 style="margin: 2px 0 0; font-size: 16px">{{ approval.title }}</h2>
                 </div>
                 <button type="button" class="btn" aria-label="Close" style="min-height: 32px" @click="$emit('close')">Close</button>

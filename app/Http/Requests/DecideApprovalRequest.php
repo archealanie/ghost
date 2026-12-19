@@ -16,6 +16,11 @@ class DecideApprovalRequest extends FormRequest
         return [
             'approved' => ['required', 'boolean'],
             'feedback' => ['nullable', 'string', 'max:10000'],
+            // Environment gate only: the project's database connection and whether you will commit.
+            ...CheckEnvironmentRequest::connectionRules('connection'),
+            'commit' => ['nullable', 'boolean'],
+            // Design question only: a UI template's code, or "auto" (the agents design it).
+            'ui_template' => ['nullable', 'string', 'max:40'],
         ];
     }
 }

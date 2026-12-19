@@ -9,6 +9,7 @@ enum RequestType: string
     case Adjustment = 'adjustment';
     case Bugfix = 'bugfix';
     case Onboarding = 'onboarding';
+    case Question = 'question';
 
     /** The YAML file in resources/workflows that runs this type. */
     public function workflow(): string
@@ -24,6 +25,7 @@ enum RequestType: string
             self::Adjustment => 'Adjustment',
             self::Bugfix => 'Bugfix',
             self::Onboarding => 'Onboarding',
+            self::Question => 'Question',
         };
     }
 }

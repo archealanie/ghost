@@ -12,30 +12,32 @@ steps:
     reads: [request, project-context, learnings]
     writes: tech-spec.md
     gate: plan
-    commit: true
   - id: implement
     agent: developer
     mode: edit
     task: >-
-      Fix the bug so the failing test passes. Do not weaken or delete the test.
+      Fix the bug so the failing test passes. Do not weaken or delete the test. If there is no failing test yet,
+      reproduce the bug first and add one. If the code is already right, find out why the user still sees the bug
+      and give them the exact command that makes the fix live.
     reads: [tech-spec.md, project-context, learnings]
     writes: dev-notes.md
-    commit: true
   - id: review
     agent: reviewer
     other_vendor_than: implement
     task: >-
-      Review the fix against the spec. End with VERDICT: PASS or VERDICT: CHANGES and a bullet list.
-    reads: [tech-spec.md, standards, learnings, diff]
+      Review whether the bug is fixed in the current code: the diff plus the code path of the bug, against the spec.
+      The developer's notes say what they did and why; an unchanged file can still be correct. End with VERDICT: PASS or VERDICT: CHANGES and a bullet list.
+    reads: [tech-spec.md, dev-notes.md, standards, learnings, diff]
     writes: review.md
     verdict: { fail: 'VERDICT:\s*CHANGES', retry: implement, gate: review }
   - id: verify
     agent: qa
     mode: tests
-    tier: fast
     task: >-
-      Run the full test suite. End with TESTS: PASS or TESTS: FAIL.
-    reads: [tech-spec.md, diff]
+      Verify the fix: run every check the project has (tests, type check, lint, production build) and reproduce
+      the reported bug. It must be gone in the code, and in the running app when the Project environment gives
+      its address (or say the app needs a rebuild, with the command). End with TESTS: PASS or TESTS: FAIL.
+    reads: [tech-spec.md, dev-notes.md, diff]
     writes: test-report.md
     verdict: { fail: 'TESTS:\s*FAIL', retry: implement }
   - id: security
@@ -50,8 +52,8 @@ steps:
     agent: writer
     tier: fast
     task: >-
-      Write a one-line changelog entry and a conventional commit message. Propose up to 3 lessons under "## Lessons" only if something was learned.
+      Write a one-line changelog entry. Propose up to 3 lessons under "## Lessons" only if something was learned.
+      Finish with a handoff for the user, who does all git themselves, using exactly these level-2 headings: "## Branch" (one branch name, e.g. feat/short-slug), "## Commit message" (one Conventional Commit message), "## PR title" and "## PR body". Do not run git commands that change anything.
     reads: [tech-spec.md, diff]
     writes: changelog.md
-    commit: true
-gate: merge
+gate: handoff

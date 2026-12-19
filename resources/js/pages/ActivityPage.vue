@@ -4,6 +4,8 @@ import { useRoute } from 'vue-router';
 import PageHeader from '../components/PageHeader.vue';
 import StreamEvents from '../components/StreamEvents.vue';
 import RunControls from '../components/RunControls.vue';
+import StopButton from '../components/StopButton.vue';
+import StoppedRunCard from '../components/StoppedRunCard.vue';
 import { useDashboardStore } from '../stores/dashboard';
 import { ENGINE_LABELS, STEP_LABELS, phaseColor } from '../lib/agents';
 import { api } from '../lib/api';
@@ -66,7 +68,7 @@ const state = computed(() => {
     const req = store.currentRequest;
     if (req?.status === 'stopped') return ['Stopped', '--red'];
     if (req?.status === 'paused') return ['Paused', '--amber'];
-    if (live.value) return [req?.pause_requested ? 'Pausing after this step' : 'Streaming', '--blue'];
+    if (live.value) return [req?.pause_requested ? 'Pausing after this step' : 'Streaming', '--info'];
     if (run.value?.status === 'failed') return ['Failed', '--red'];
     if (run.value?.status === 'succeeded') return ['Stage complete', '--green'];
     return ['Idle', '--muted'];
@@ -127,8 +129,10 @@ onUnmounted(() => clearInterval(tick));
                 <span v-if="stageIndex" class="chip">Stage {{ stageIndex }} of {{ runs.length }}</span>
                 <span class="chip" :style="{ color: `var(${state[1]})`, background: `color-mix(in srgb, var(${state[1]}) 15%, transparent)`, borderColor: 'transparent', fontWeight: 600 }"><span class="dot" :style="{ background: `var(${state[1]})` }" />{{ state[0] }}</span>
             </div>
-            <PageHeader title="Live activity" sub="Everything the agent says and does, as it happens. Pause, stop, or step in at any point.">
-                <template #actions><RouterLink class="btn" to="/workflow">Back to workflow</RouterLink></template>
+            <PageHeader title="Live activity" sub="Everything the agent says and does, as it happens. Pause, stop, or step in at any point." :back="{ to: '/workflow', label: 'Workflow' }">
+                <template #actions>
+                    <StopButton v-if="store.isBusy" label="Stop run" />
+                </template>
             </PageHeader>
         </div>
 
@@ -142,7 +146,7 @@ onUnmounted(() => clearInterval(tick));
                 :style="{ font: 'inherit', fontSize: '13px', cursor: 'pointer', minHeight: '40px', padding: '0 14px', borderRadius: '10px', border: `1px solid ${t.id === runId ? 'var(--accent)' : 'var(--border)'}`, background: t.id === runId ? 'var(--panel)' : 'transparent', color: 'var(--text)', display: 'inline-flex', alignItems: 'center', gap: '8px' }"
                 @click="runId = t.id"
             >
-                <span class="dot" :style="{ background: t.status === 'running' ? 'var(--blue)' : t.status === 'failed' ? 'var(--red)' : t.status === 'succeeded' ? 'var(--green)' : 'var(--muted)' }" />
+                <span class="dot" :style="{ background: t.status === 'running' ? 'var(--info)' : t.status === 'failed' ? 'var(--red)' : t.status === 'succeeded' ? 'var(--green)' : 'var(--muted)' }" />
                 <span style="font-weight: 600">{{ t.name }}</span><span style="color: var(--muted)">{{ t.step }} · {{ t.engine }}</span>
             </button>
             <span v-if="!tabs.length" style="color: var(--muted); font-size: 13px">No agent has run yet. Start a request from the Organization or New request screen.</span>
@@ -168,9 +172,11 @@ onUnmounted(() => clearInterval(tick));
                 <div ref="feed" class="aiw-scroll" aria-live="polite" style="height: 620px; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: var(--bg)">
                     <StreamEvents :events="shown" />
                     <div v-if="live" style="display: flex; gap: 12px; align-items: center; color: var(--muted); font-size: 13px">
-                        <span style="width: 58px" /><span class="dot spin" style="background: var(--blue)" />{{ run?.agent_name }} is working…
+                        <span style="width: 58px" /><span class="dot spin" style="background: var(--info)" />{{ run?.agent_name }} is working…
                     </div>
                     <div v-if="!shown.length && !live" style="color: var(--muted); font-size: 13px">Nothing to show for this filter yet.</div>
+                    <!-- Where the run ended: what it changed, right after its last step. -->
+                    <StoppedRunCard v-if="store.currentRequest?.status === 'stopped'" :request="store.currentRequest" style="flex: none" />
                 </div>
                 <form style="border-top: 1px solid var(--border); padding: 12px 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center" @submit.prevent="sendNote">
                     <label for="note" class="sr-only">Message to the agent</label>

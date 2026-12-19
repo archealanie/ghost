@@ -51,14 +51,14 @@ class ProjectIndexer
         ksort($dirs);
         arsort($exts);
 
-        $structure = "---\ntitle: Structure map\ntype: index\nupdated: ".now()->toDateString()."\n---\n\n# Structure map\n\n$files files indexed.\n\n## File types\n"
+        $structure = "---\ntitle: Structure map\ntype: index\nupdated: ".now(config('ghost.timezone'))->toDateString()."\n---\n\n# Structure map\n\n$files files indexed.\n\n## File types\n"
             .collect($exts)->take(12)->map(fn ($n, $e) => "- .$e: $n")->implode("\n")
             ."\n\n## Folders (files per folder)\n"
             .collect($dirs)->filter(fn ($n, $d) => substr_count($d, '/') < 4)->map(fn ($n, $d) => "- $d ($n)")->take(400)->implode("\n")."\n";
 
         File::ensureDirectoryExists($project->memoryPath('index'));
         File::put($project->memoryPath('index/structure.md'), $structure);
-        File::put($project->memoryPath('index/symbols.md'), "---\ntitle: Symbol index\ntype: index\nupdated: ".now()->toDateString()."\n---\n\n# Symbol index\n\n".implode("\n", array_slice($symbols, 0, 4000))."\n");
+        File::put($project->memoryPath('index/symbols.md'), "---\ntitle: Symbol index\ntype: index\nupdated: ".now(config('ghost.timezone'))->toDateString()."\n---\n\n# Symbol index\n\n".implode("\n", array_slice($symbols, 0, 4000))."\n");
 
         return ['files' => min($files, self::MAX_FILES), 'symbols' => count($symbols)];
     }

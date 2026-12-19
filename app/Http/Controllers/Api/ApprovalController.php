@@ -15,7 +15,7 @@ class ApprovalController extends Controller
     {
         abort_unless($approval->status === ApprovalStatus::Pending, 409, 'This approval was already decided.');
 
-        $workflow->decide($approval, $request->boolean('approved'), $request->validated('feedback'));
+        $workflow->decide($approval, $request->boolean('approved'), $request->validated('feedback'), $request->safe()->only(['connection', 'commit', 'ui_template']));
 
         return new ApprovalResource($approval->fresh());
     }

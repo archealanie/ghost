@@ -7,9 +7,12 @@ const props = defineProps({
     status: { type: Object, required: true }, // key -> status word
     outputs: { type: Object, required: true }, // id -> 'Pending' | 'In progress' | 'Ready' | 'Failed' | 'Skipped'
     handoffs: { type: Array, required: true },
+    // Handoffs animate only while one request stays on screen; loading or switching requests just draws the trails.
+    requestId: { type: Number, default: null },
     hubStatus: { type: String, default: 'ready' },
     selected: { type: String, default: null },
     youLit: { type: Boolean, default: false },
+    git: { type: Boolean, default: true }, // git suggestions on: first output is PR text to copy, else just the result
 });
 const emit = defineEmits(['pick']);
 
@@ -27,6 +30,7 @@ const OUTPUTS = [
     ['secr', 'Security report', 305, 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'],
     ['docs', 'Docs', 380, 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'],
 ];
+const RESULT = ['Result', 'M20 6L9 17l-5-5'];
 const OUT_MAP = [[0, 1], [1, 0], [2, 2], [2, 3], [3, 4]]; // phase index -> output index
 
 const rowY = {};
@@ -77,6 +81,7 @@ const phases = computed(() =>
                     pillBorder: live ? `color-mix(in srgb, ${c} 55%, transparent)` : 'transparent',
                     pillGlow: live ? `0 0 10px color-mix(in srgb, ${c} 45%, transparent)` : 'none',
                     aria: `${props.names[k] ?? k}, ${s}, show details`,
+                    opacity: s === 'skipped' ? 0.4 : 1,
                 };
             }),
         };
@@ -85,8 +90,10 @@ const phases = computed(() =>
 
 const outputs = computed(() =>
     OUTPUTS.map(([id, label, y, d]) => {
+        if (id === 'pr' && !props.git) [label, d] = RESULT;
+        else if (id === 'pr') label = 'PR suggestions';
         const state = props.outputs[id] ?? 'Pending';
-        const color = { Ready: 'var(--green)', 'In progress': 'var(--blue)', Failed: 'var(--red)' }[state] ?? 'var(--muted)';
+        const color = { Ready: 'var(--green)', 'In progress': 'var(--info)', Failed: 'var(--red)' }[state] ?? 'var(--muted)';
         return { id, label, d, top: `${y}px`, state, color, border: state === 'Ready' ? 'color-mix(in srgb, var(--green) 50%, var(--border))' : 'var(--border)' };
     }),
 );
@@ -143,12 +150,16 @@ function fly(h) {
 }
 
 let seen = null;
+let seenRequest;
 watch(
-    () => props.handoffs.length,
-    (len) => {
-        if (seen === null) {
-            // first render: show the recent path as trails, animate only what happens from now on
+    () => [props.requestId, props.handoffs.length],
+    ([requestId, len]) => {
+        if (seen === null || requestId !== seenRequest) {
+            // A request appeared (page load, refresh, another project): show its recent path as
+            // trails and animate only what happens from now on, never replay its history.
             seen = len;
+            seenRequest = requestId;
+            queue.length = 0;
             trails.value = props.handoffs.slice(-3).reverse().map((h) => ({ d: curve(h.from, h.to, h.kind).d, color: KIND_COLORS[h.kind] }));
             return;
         }
@@ -190,12 +201,12 @@ const trailOps = [0.6, 0.35, 0.18];
                 <path v-for="(t, i) in trails" :key="`t${i}`" :d="t.d" fill="none" :stroke="t.color" :stroke-opacity="trailOps[i]" stroke-width="2.2" vector-effect="non-scaling-stroke" />
                 <defs>
                     <linearGradient id="aiwBeam" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stop-color="#38BDF8" /><stop offset="50%" stop-color="#8B95FF" /><stop offset="100%" stop-color="#F472B6" />
+                        <stop offset="0%" stop-color="#38BDF8" /><stop offset="50%" stop-color="#3B9EFF" /><stop offset="100%" stop-color="#F472B6" />
                     </linearGradient>
                 </defs>
                 <template v-if="packet">
                     <path class="flow" :d="packet.d" fill="none" :stroke="packet.color" stroke-opacity="0.35" stroke-width="1.6" vector-effect="non-scaling-stroke" />
-                    <path :d="packet.d" pathLength="1" :stroke-dasharray="packet.dash" fill="none" stroke="url(#aiwBeam)" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" style="filter: drop-shadow(0 0 3px #8B95FF)" />
+                    <path :d="packet.d" pathLength="1" :stroke-dasharray="packet.dash" fill="none" stroke="url(#aiwBeam)" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" style="filter: drop-shadow(0 0 3px #3B9EFF)" />
                 </template>
             </svg>
 
@@ -230,7 +241,7 @@ const trailOps = [0.6, 0.35, 0.18];
                     :key="r.key"
                     type="button"
                     :aria-label="r.aria"
-                    :style="{ font: 'inherit', color: 'var(--text)', background: r.bg, border: 0, borderRadius: '6px', width: '100%', height: '20px', padding: '0 6px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', textAlign: 'left' }"
+                    :style="{ font: 'inherit', color: 'var(--text)', background: r.bg, opacity: r.opacity, border: 0, borderRadius: '6px', width: '100%', height: '20px', padding: '0 6px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', textAlign: 'left' }"
                     @click="emit('pick', r.key)"
                 >
                     <span :class="r.live ? 'sled' : ''" :style="{ width: '8px', height: '8px', borderRadius: '50%', flex: 'none', background: r.color, boxShadow: r.ledGlow }" />
@@ -261,7 +272,7 @@ const trailOps = [0.6, 0.35, 0.18];
                 <div :style="{ position: 'absolute', left: packet.left, top: packet.top, transform: 'translate(-50%, -50%)', pointerEvents: 'none', zIndex: 3 }">
                     <span class="orb" :style="{ display: 'block', width: '9px', height: '9px', borderRadius: '50%', background: `radial-gradient(circle, #fff 0%, #fff 30%, ${packet.color} 70%)`, boxShadow: `0 0 6px 2px ${packet.color}, 0 0 14px 3px color-mix(in srgb, ${packet.color} 35%, transparent)` }" />
                     <span class="aipill" style="position: absolute; left: 50%; top: 14px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 600; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; padding: 2px 8px 2px 6px; border-radius: 999px; color: var(--text)">
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="#C4B5FD" aria-hidden="true" style="flex: none"><path d="M12 2l1.8 5.6L19.5 9.5l-5.7 1.9L12 17l-1.8-5.6L4.5 9.5l5.7-1.9zM19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z" /></svg>
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="#93C5FD" aria-hidden="true" style="flex: none"><path d="M12 2l1.8 5.6L19.5 9.5l-5.7 1.9L12 17l-1.8-5.6L4.5 9.5l5.7-1.9zM19 15l.9 2.6 2.6.9-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9z" /></svg>
                         <span style="overflow: hidden; text-overflow: ellipsis">{{ packet.label }}</span>
                     </span>
                 </div>

@@ -2,6 +2,7 @@
 
 namespace App\Workflows;
 
+use App\Services\PhasePresets;
 use Illuminate\Support\Facades\File;
 use InvalidArgumentException;
 use Symfony\Component\Yaml\Yaml;
@@ -31,12 +32,16 @@ final class WorkflowDefinition
         }
 
         $data = Yaml::parseFile($file);
-        $steps = array_values(array_map(fn (array $s) => $s + ['mode' => 'read'], $data['steps'] ?? []));
+        // `commit` is ignored: Ghost never commits. Older project overrides may still carry it.
+        $steps = array_values(array_map(fn (array $s) => array_diff_key($s, ['commit' => true]) + ['mode' => 'read'], $data['steps'] ?? []));
         if ($steps === []) {
             throw new InvalidArgumentException("Workflow [$key] has no steps.");
         }
 
-        return new self($key, $data['name'] ?? $key, $data['description'] ?? '', $data['track'] ?? '', $steps, $data['gate'] ?? null);
+        // The old final `merge` gate is now the handoff card: nothing merges, you get suggestions.
+        $gate = ($data['gate'] ?? null) === 'merge' ? 'handoff' : ($data['gate'] ?? null);
+
+        return new self($key, $data['name'] ?? $key, $data['description'] ?? '', $data['track'] ?? '', $steps, $gate);
     }
 
     /** @return array<string, self> */
@@ -101,6 +106,7 @@ final class WorkflowDefinition
             'steps' => array_map(fn ($s) => [
                 'id' => $s['id'],
                 'agent' => $s['agent'],
+                'task' => isset($s['task']) ? trim(preg_replace('/\s+/', ' ', (string) $s['task'])) : null,
                 'mode' => $s['mode'],
                 'gate' => $s['gate'] ?? ($s['verdict']['gate'] ?? null),
                 'per_story' => (bool) ($s['per_story'] ?? false),
@@ -111,8 +117,34 @@ final class WorkflowDefinition
                 'reads' => $s['reads'] ?? [],
                 'split_stories' => (bool) ($s['split_stories'] ?? false),
                 'other_vendor_than' => $s['other_vendor_than'] ?? null,
-                'commit' => (bool) ($s['commit'] ?? false),
             ], $this->steps),
+            'presets' => $this->presets(),
         ];
+    }
+
+    /** @return list<string> */
+    public function stepIds(): array
+    {
+        return array_column($this->steps, 'id');
+    }
+
+    /**
+     * Run options (built-in and saved) narrowed to this workflow's steps.
+     * Options with no step here are left out; steps null = full cycle.
+     *
+     * @return list<array{key: string, label: string, steps: list<string>|null, saved: bool, id: int|null}>
+     */
+    public function presets(): array
+    {
+        $out = [];
+        foreach (app(PhasePresets::class)->all() as $key => $preset) {
+            $steps = $preset['steps'] === null ? null : array_values(array_intersect($this->stepIds(), $preset['steps']));
+            if ($steps === []) {
+                continue;
+            }
+            $out[] = ['key' => $key, 'label' => $preset['label'], 'steps' => $steps, 'saved' => $preset['saved'], 'id' => $preset['id']];
+        }
+
+        return $out;
     }
 }

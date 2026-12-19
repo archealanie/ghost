@@ -11,12 +11,16 @@ class Project extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['name', 'path', 'kind', 'default_engine', 'stack', 'onboarded_at', 'trusted_at'];
+    protected $fillable = ['name', 'path', 'kind', 'default_engine', 'default_phases', 'run_defaults', 'stack', 'onboarded_at', 'trusted_at', 'environment', 'suggest_git', 'ui_template'];
 
     protected function casts(): array
     {
         return [
             'stack' => 'array',
+            'suggest_git' => 'boolean',
+            'default_phases' => 'array',
+            'run_defaults' => 'array',
+            'environment' => 'encrypted:array',
             'onboarded_at' => 'datetime',
             'trusted_at' => 'datetime',
         ];

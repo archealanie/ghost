@@ -15,7 +15,7 @@ class WorkRequest extends Model
 
     protected $fillable = [
         'project_id', 'type', 'workflow', 'title', 'body', 'engine_mode', 'gates', 'overrides', 'budget_tokens',
-        'status', 'pause_requested', 'pending_step', 'pending_feedback', 'current_step', 'branch', 'base_branch', 'summary', 'state',
+        'status', 'pause_requested', 'pending_step', 'pending_feedback', 'current_step', 'start_branch', 'start_head', 'diff_base', 'phases', 'suggest_git', 'summary', 'state', 'attachments',
     ];
 
     protected function casts(): array
@@ -26,6 +26,9 @@ class WorkRequest extends Model
             'gates' => 'array',
             'overrides' => 'array',
             'state' => 'array',
+            'phases' => 'array',
+            'suggest_git' => 'boolean',
+            'attachments' => 'array',
             'pause_requested' => 'boolean',
         ];
     }
@@ -70,9 +73,28 @@ class WorkRequest extends Model
         return (bool) ($this->gates[$gate] ?? config("ghost.gates.$gate", true));
     }
 
+    /** Null phases = every step of the workflow. */
+    public function runsPhase(string $stepId): bool
+    {
+        return $this->phases === null || in_array($stepId, $this->phases, true);
+    }
+
+    /** Ref the reviewer and the handoff card diff against: what you typed, else HEAD when the run started. */
+    public function diffBase(): ?string
+    {
+        return $this->diff_base ?: $this->start_head;
+    }
+
+    /**
+     * Tokens counted against the budget. Cached re-reads (the agent CLI re-reading its own
+     * conversation every turn) cost about a tenth of a fresh token, so they count at that weight.
+     */
     public function tokensUsed(): int
     {
-        return (int) $this->runs()->sum('tokens_in') + (int) $this->runs()->sum('tokens_out');
+        $runs = $this->runs()->selectRaw('COALESCE(SUM(tokens_in),0) AS tin, COALESCE(SUM(tokens_cached),0) AS cached, COALESCE(SUM(tokens_out),0) AS tout')->toBase()->first();
+        $weight = (float) config('ghost.cached_token_weight', 0.1);
+
+        return (int) round($runs->tin - $runs->cached + $runs->cached * $weight + $runs->tout);
     }
 
     /** Folder for this run's handoff artifacts, relative to .aiw/. */

@@ -17,6 +17,10 @@ final readonly class EngineTask
         public ?string $resumeSession = null,
         public ?int $runId = null,
         public ?int $timeout = null,
+        /** Extra variables for the agent process (the project's database, see ProjectEnvironment). */
+        public array $env = [],
+        /** Absolute paths of reference images (engines that take images directly get them as files). */
+        public array $images = [],
     ) {}
 
     public function readOnly(): bool

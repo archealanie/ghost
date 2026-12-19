@@ -93,6 +93,16 @@ class ProjectMemory
         return File::exists($path) ? File::get($path) : '';
     }
 
+    /** Replace a story's text (after its author corrected it), keeping its front matter. */
+    public function rewriteStory(WorkRequest $request, string $file, string $body): void
+    {
+        $path = $request->project->memoryPath($request->runDir().'/'.$file);
+        $old = File::exists($path) ? File::get($path) : '';
+        $front = preg_match('/\A---\R.*?\R---\R+/s', $old, $m) ? $m[0] : '';
+        File::ensureDirectoryExists(dirname($path));
+        File::put($path, $front.trim($body)."\n");
+    }
+
     /** Write an artifact into .aiw/runs/<id>/; returns the path relative to the project. */
     public function writeRunFile(WorkRequest $request, string $file, string $title, string $body): string
     {
@@ -199,7 +209,7 @@ class ProjectMemory
 
     public function recordRun(WorkRequest $request, string $summary): string
     {
-        return $this->writeRunFile($request, 'summary.md', $request->title, "- Type: {$request->type->label()}\n- Status: {$request->status->value}\n- Branch: ".($request->branch ?: 'none')."\n- Finished: ".now()->toDateTimeString()."\n\n## Request\n{$request->body}\n\n## Summary\n$summary");
+        return $this->writeRunFile($request, 'summary.md', $request->title, "- Type: {$request->type->label()}\n- Status: {$request->status->value}\n- Branch: ".($request->start_branch ?: 'none')." (Ghost made no commits)\n- Finished: ".now(config('ghost.timezone'))->format('Y-m-d H:i:s P')."\n\n## Request\n{$request->body}\n\n## Summary\n$summary");
     }
 
     /**
@@ -249,7 +259,7 @@ class ProjectMemory
 
     private function frontMatter(string $title, string $type, array $extra = []): string
     {
-        $lines = ['---', 'title: "'.str_replace('"', "'", $title).'"', "type: $type", 'updated: '.now()->toDateString()];
+        $lines = ['---', 'title: "'.str_replace('"', "'", $title).'"', "type: $type", 'updated: '.now(config('ghost.timezone'))->toDateString()];
         foreach ($extra as $k => $v) {
             $lines[] = "$k: $v";
         }

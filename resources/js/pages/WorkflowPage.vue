@@ -2,10 +2,12 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
 import ApprovalModal from '../components/ApprovalModal.vue';
+import StopButton from '../components/StopButton.vue';
 import { useDashboardStore } from '../stores/dashboard';
 import { AGENT_NAMES, ENGINE_LABELS, STEP_LABELS } from '../lib/agents';
 import { api } from '../lib/api';
-import { clock, duration, tokens } from '../lib/format';
+import { currentRun, requestElapsed, stepElapsed, tokens } from '../lib/format';
+import { stageList, stagesDoneText } from '../lib/stages';
 
 const store = useDashboardStore();
 const workflows = ref({});
@@ -21,12 +23,12 @@ const runs = computed(() => req.value?.runs ?? []);
 const approvals = computed(() => req.value?.approvals ?? []);
 const stories = computed(() => req.value?.stories ?? []);
 
-const GATE_NAMES = { plan: 'Plan approved', architecture: 'Architecture approved', review: 'Review findings', merge: 'Commit to branch', memory: 'Memory checked' };
+const GATE_NAMES = { plan: 'Plan approved', architecture: 'Architecture approved', design: 'UI design chosen', environment: 'Environment ready', review: 'Review findings', handoff: 'Ready for you', memory: 'Memory checked' };
 
 const S = {
     done: ['Done', '--green'],
     approved: ['Approved', '--green'],
-    running: ['Running', '--blue'],
+    running: ['Running', '--info'],
     queued: ['Queued', '--muted'],
     waiting: ['Needs you', '--amber'],
     failed: ['Failed', '--red'],
@@ -36,59 +38,37 @@ const S = {
 };
 const tone = (s) => ({ sLabel: S[s][0], sColor: `var(${S[s][1]})`, sBg: `color-mix(in srgb, var(${S[s][1]}) 15%, transparent)` });
 
-function stepStatus(step) {
-    const mine = runs.value.filter((r) => r.step === step.id);
-    const last = mine.at(-1);
-    if (!last) {
-        const idx = def.value.steps.findIndex((s) => s.id === step.id);
-        const laterRan = runs.value.some((r) => def.value.steps.findIndex((s) => s.id === r.step) > idx);
-        return { status: laterRan && step.when ? 'skipped' : req.value?.status === 'stopped' ? 'stopped' : 'queued', runs: mine };
-    }
-    const status = { running: 'running', succeeded: 'done', failed: 'failed', stopped: 'stopped' }[last.status] ?? 'queued';
-    return { status, runs: mine, last };
-}
-
-const cards = computed(() => {
-    if (!def.value) return [];
-    const out = [];
-    for (const step of def.value.steps) {
-        const st = stepStatus(step);
-        const last = st.last;
+const cards = computed(() =>
+    stageList(def.value, req.value).map((st) => {
+        if (st.kind === 'gate') {
+            const title = st.final ? (GATE_NAMES[st.gate] ?? 'Final approval') : (GATE_NAMES[st.gate] ?? st.gate);
+            return gateCard(st.key, title, st.approval, st.after, st.status);
+        }
+        const { step, last } = st;
         const agent = step.agent === 'developer' ? (last?.agent_name ?? 'Backend / Frontend Dev') : AGENT_NAMES[step.agent] ?? step.agent;
         const perStory = step.per_story && stories.value.length > 1;
         const doneStories = new Set(st.runs.filter((r) => r.status === 'succeeded').map((r) => r.story)).size;
-        out.push({
+        return {
             key: step.id,
             kind: 'step',
             step,
             agent: `${agent}${perStory ? ` × ${stories.value.length} stories` : ''}`,
             title: STEP_LABELS[step.id] ?? step.id,
-            engine: last ? `${ENGINE_LABELS[last.engine] ?? last.engine} · ${last.model ?? last.tier ?? ''} (${req.value?.overrides?.engine ? 'switched' : req.value?.engine_mode === 'auto' ? 'auto' : 'manual'})` : step.when ? 'runs only if security-sensitive' : 'router decides',
-            artifact: last?.artifact ?? (step.writes ? { adr: '.aiw/adr/NNN-*.md', architecture: '.aiw/architecture.md', onboarding: '.aiw/*.md' }[step.writes] ?? step.writes : 'code + commit'),
+            engine: last ? `${ENGINE_LABELS[last.engine] ?? last.engine} · ${last.model ?? last.tier ?? ''} (${req.value?.overrides?.engine ? 'switched' : req.value?.engine_mode === 'auto' ? 'auto' : 'manual'})` : st.notPicked ? 'not picked for this request' : step.when ? 'runs only if security-sensitive' : 'router decides',
+            artifact: last?.artifact ?? (step.writes ? { adr: '.aiw/adr/NNN-*.md', architecture: '.aiw/architecture.md', onboarding: '.aiw/*.md' }[step.writes] ?? step.writes : 'code (working tree)'),
             status: st.status,
-            dur: last ? duration(last.started_at, last.finished_at) : '',
             pct: perStory ? Math.round((doneStories / stories.value.length) * 100) : st.status === 'running' ? 50 : 100,
             showBar: st.status === 'running' || (perStory && doneStories > 0 && doneStories < stories.value.length),
             attempts: st.runs.length,
             last,
-            inputs: (step.reads ?? def.value.steps.find((s) => s.id === step.id)?.reads ?? []).join('\n'),
-        });
-        const gate = step.gate;
-        if (gate && (req.value?.gates?.[gate] ?? true)) {
-            const a = [...approvals.value].reverse().find((x) => x.kind === gate || (gate === 'review' && ['review', 'loop'].includes(x.kind)));
-            out.push(gateCard(`gate-${step.id}`, GATE_NAMES[gate] ?? gate, a, step.id));
-        }
-    }
-    if (def.value.gate && (req.value?.gates?.[def.value.gate] ?? true)) {
-        const a = [...approvals.value].reverse().find((x) => x.kind === 'final');
-        out.push(gateCard('gate-final', GATE_NAMES[def.value.gate] ?? 'Final approval', a, null));
-    }
-    return out;
-});
+            inputs: (step.reads ?? []).join('\n'),
+        };
+    }),
+);
 
-function gateCard(key, title, approval, after) {
-    const status = !approval ? 'queued' : approval.status === 'pending' ? 'waiting' : approval.status === 'approved' ? 'approved' : 'rejected';
-    return { key, kind: 'gate', agent: 'Approval gate', title, engine: 'You', artifact: approval?.title ?? title.toLowerCase(), status, approval, after, dur: '', showBar: false, pct: 0, attempts: 0 };
+function gateCard(key, title, approval, after, status) {
+    const final = key === 'gate-final' && title === 'Ready for you';
+    return { key, kind: 'gate', agent: final ? 'You' : 'Approval gate', title, engine: 'You', artifact: final ? (req.value?.suggest_git === false ? 'changes to check' : 'branch, commit and PR suggestions') : approval?.title ?? title.toLowerCase(), status, approval, after, showBar: false, pct: 0, attempts: 0 };
 }
 
 const view = computed(() => cards.value.map((c) => ({ ...c, ...tone(c.status), sel: selected.value === c.key, ring: selected.value === c.key ? 'var(--accent)' : 'transparent', opacity: ['queued', 'skipped'].includes(c.status) ? 0.65 : 1 })));
@@ -110,8 +90,9 @@ const totals = computed(() => {
     const filesChanged = new Set();
     for (const e of store.stream) if (e.type === 'diff') for (const f of e.payload?.files ?? []) filesChanged.add(f.path);
     return {
-        elapsed: (now.value, clock(req.value?.created_at, ['completed', 'failed', 'stopped', 'rejected'].includes(req.value?.status) ? req.value?.updated_at : null)),
-        done: `${cards.value.filter((c) => ['done', 'approved', 'skipped'].includes(c.status)).length} / ${cards.value.length}`,
+        elapsed: requestElapsed(req.value, now.value),
+        step: stepElapsed(currentRun(req.value), now.value),
+        done: stagesDoneText(cards.value),
         tokens: tokens(tok),
         budget: req.value?.budget_tokens ? `of ${tokens(req.value.budget_tokens)}` : '',
         stories: stories.value.length ? `${Math.min(req.value.story + 1, stories.value.length)} / ${stories.value.length}` : '—',
@@ -125,9 +106,9 @@ const handoffs = computed(() => {
         .filter((c) => c.kind === 'step')
         .map((c) => {
             const readers = def.value.steps.filter((s) => s.id !== c.key && (s.reads ?? []).some((r) => r === c.step.writes || (r === 'diff' && !c.step.writes) || (r === 'story' && c.step.split_stories) || (r === 'adr' && c.step.writes === 'adr')));
-            const status = c.status === 'done' ? ['Delivered', 'var(--green)'] : c.status === 'running' ? ['Writing…', 'var(--blue)'] : c.status === 'failed' || c.status === 'stopped' ? [S[c.status][0], 'var(--red)'] : c.status === 'skipped' ? ['Skipped', 'var(--muted)'] : ['Pending', 'var(--muted)'];
+            const status = c.status === 'done' ? ['Delivered', 'var(--green)'] : c.status === 'running' ? ['Writing…', 'var(--info)'] : c.status === 'failed' || c.status === 'stopped' ? [S[c.status][0], 'var(--red)'] : c.status === 'skipped' ? ['Skipped', 'var(--muted)'] : ['Pending', 'var(--muted)'];
             return {
-                file: c.last?.artifact ?? (c.step.writes ? c.artifact : `branch diff (${c.title.toLowerCase()})`),
+                file: c.last?.artifact ?? (c.step.writes ? c.artifact : `working-tree diff (${c.title.toLowerCase()})`),
                 from: c.agent,
                 to: readers.length ? [...new Set(readers.map((s) => (s.agent === 'developer' ? 'Devs' : AGENT_NAMES[s.agent])))].join(', ') : 'You',
                 status: status[0],
@@ -138,8 +119,8 @@ const handoffs = computed(() => {
 
 const columns = computed(() => view.value.map((c, i) => ({ cards: [c], arrow: i < view.value.length - 1 })));
 
-async function decide({ approved, feedback }) {
-    await store.decide(open.value, approved, feedback);
+async function decide({ approved, feedback, extra }) {
+    await store.decide(open.value, approved, feedback, extra);
     open.value = null;
 }
 
@@ -166,30 +147,42 @@ onUnmounted(() => clearInterval(tick));
         <div>
             <div v-if="req" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px">
                 <span class="chip">{{ store.project?.name }}</span><span class="chip">{{ req.type_label }}</span>
-                <span v-if="req.branch" class="chip mono">{{ req.branch }}</span>
+                <span v-if="req.start_branch" class="chip mono" title="Branch when the run started. Ghost never switches branches or commits.">started on {{ req.start_branch }}</span>
+                <span v-if="req.phases" class="chip">phases: {{ req.phases.join(', ') }}</span>
                 <span class="chip" :style="{ color: runState.sColor, background: runState.sBg, borderColor: 'transparent', fontWeight: 600 }"><span class="dot" :style="{ background: runState.sColor }" />{{ runState.sLabel }}</span>
             </div>
             <PageHeader :title="req?.title ?? 'Workflow'" :sub="req ? 'Each stage hands a file to the next. Click a stage to see what it got and what it produced.' : 'No run yet in this project. Start one from New request.'">
                 <template #actions>
                     <template v-if="req && store.isBusy">
                         <button class="btn" type="button" @click="store.togglePause()">{{ store.paused ? 'Resume' : 'Pause' }}</button>
-                        <button class="btn" type="button" style="color: var(--red)" @click="store.control('stop')">Stop run</button>
+                        <StopButton label="Stop run" />
                     </template>
                     <RouterLink v-if="req" class="btn btn-p" to="/activity">Watch live</RouterLink>
-                    <RouterLink v-else class="btn btn-p" to="/request">New request</RouterLink>
+                    <RouterLink v-else class="btn btn-p" to="/">New request</RouterLink>
                 </template>
             </PageHeader>
         </div>
 
         <template v-if="req && def">
             <section aria-label="Run totals" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
-                <div class="card" style="padding: 12px 16px"><div class="lbl">Elapsed</div><div class="mono" style="font-size: 22px; font-weight: 600; margin-top: 4px">{{ totals.elapsed }}</div></div>
+                <div class="card" style="padding: 12px 16px"><div class="lbl" title="Since the request was sent, including time waiting on you">Total elapsed</div><div class="mono" style="font-size: 22px; font-weight: 600; margin-top: 4px">{{ totals.elapsed }}</div><div v-if="totals.step" class="mono" style="font-size: 12px; color: var(--muted); margin-top: 2px">this step {{ totals.step }}</div></div>
                 <div class="card" style="padding: 12px 16px"><div class="lbl">Stages done</div><div style="font-size: 22px; font-weight: 700; margin-top: 4px">{{ totals.done }}</div></div>
                 <div class="card" style="padding: 12px 16px">
                     <div class="lbl">Tokens</div>
                     <div class="mono" style="font-size: 22px; font-weight: 600; margin-top: 4px">{{ totals.tokens }} <span style="font-size: 12px; color: var(--muted)">{{ totals.budget }}</span></div>
                 </div>
-                <div class="card" style="padding: 12px 16px"><div class="lbl">Story</div><div style="font-size: 22px; font-weight: 700; margin-top: 4px">{{ totals.stories }}</div></div>
+                <RouterLink
+                    v-if="stories.length && req"
+                    class="card story-link"
+                    :to="{ path: `/projects/${req.project_id ?? store.projectId}`, query: { request: req.id }, hash: '#tickets' }"
+                    style="padding: 12px 16px; text-decoration: none; color: inherit"
+                    title="Open the tickets on the project dashboard"
+                >
+                    <div class="lbl">Story</div>
+                    <div style="font-size: 22px; font-weight: 700; margin-top: 4px">{{ totals.stories }}</div>
+                    <div style="font-size: 12px; color: var(--accent); margin-top: 2px">View tickets →</div>
+                </RouterLink>
+                <div v-else class="card" style="padding: 12px 16px"><div class="lbl">Story</div><div style="font-size: 22px; font-weight: 700; margin-top: 4px">{{ totals.stories }}</div></div>
             </section>
 
             <section class="card" aria-label="Pipeline" style="padding: 18px 18px 8px">
@@ -207,7 +200,7 @@ onUnmounted(() => clearInterval(tick));
                                 >
                                     <span style="display: flex; justify-content: space-between; align-items: center; gap: 6px">
                                         <span :style="{ fontSize: '11px', fontWeight: 700, color: c.sColor, display: 'inline-flex', alignItems: 'center', gap: '5px', textTransform: 'uppercase', letterSpacing: '.04em' }"><span class="dot" :style="{ background: c.sColor }" />{{ c.sLabel }}</span>
-                                        <span class="mono" style="font-size: 11px; color: var(--muted)">{{ c.dur }}</span>
+                                        <span class="mono" style="font-size: 11px; color: var(--muted)" :title="c.status === 'running' ? 'Time on this step' : 'Step took'">{{ c.last ? stepElapsed(c.last, now) : '' }}</span>
                                     </span>
                                     <span style="font-weight: 600">{{ c.agent }}</span>
                                     <span style="font-size: 12px; color: var(--muted)">{{ c.kind === 'gate' ? c.title : `${c.title} · ${c.engine}` }}</span>
@@ -227,10 +220,18 @@ onUnmounted(() => clearInterval(tick));
 
             <section v-if="pending" class="card" style="padding: 16px 18px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; border-color: var(--amber)">
                 <div>
-                    <div style="font-weight: 600">Approval needed: {{ pending.title }}</div>
+                    <div style="font-weight: 600">{{ pending.kind === 'handoff' ? 'Ready for you: Ghost made no commits. Copy the suggested branch, commit and PR text.' : `Approval needed: ${pending.title}` }}</div>
                     <div style="font-size: 13px; color: var(--muted)">{{ pending.details?.split('\n').find((l) => l.trim() && !l.startsWith('#') && !l.startsWith('---'))?.slice(0, 160) }}</div>
                 </div>
-                <div style="display: flex; gap: 8px"><button class="btn" type="button" @click="open = pending">View details</button><button class="btn btn-p" type="button" @click="store.decide(pending, true)">Approve</button></div>
+                <div style="display: flex; gap: 8px">
+                    <button v-if="pending.kind === 'handoff'" class="btn btn-p" type="button" @click="open = pending">Open the handoff card</button>
+                    <button v-else-if="pending.kind === 'environment'" class="btn btn-p" type="button" @click="open = pending">Set up the environment</button>
+                    <button v-else-if="pending.kind === 'design'" class="btn btn-p" type="button" @click="open = pending">Choose a UI design</button>
+                    <template v-else>
+                        <button class="btn" type="button" @click="open = pending">View details</button>
+                        <button v-if="pending.kind !== 'guard'" class="btn btn-p" type="button" @click="store.decide(pending, true)">Approve</button>
+                    </template>
+                </div>
             </section>
 
             <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
@@ -284,3 +285,8 @@ onUnmounted(() => clearInterval(tick));
         <ApprovalModal v-if="open" :approval="open" :decide="decide" @close="open = null" />
     </main>
 </template>
+
+<style scoped>
+.story-link { transition: border-color 0.15s; }
+.story-link:hover, .story-link:focus-visible { border-color: var(--accent); }
+</style>

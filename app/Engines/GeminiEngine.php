@@ -83,6 +83,7 @@ class GeminiEngine extends CliEngine
                 }
                 $stats = $line['stats'] ?? [];
                 $this->tokensIn = (int) ($stats['input_tokens'] ?? 0);
+                $this->tokensCached = min($this->tokensIn, (int) ($stats['cached'] ?? $stats['cached_tokens'] ?? 0));
                 $this->tokensOut = (int) ($stats['output_tokens'] ?? 0);
                 if (($line['status'] ?? 'success') !== 'success') {
                     $this->reportedFailure = true;

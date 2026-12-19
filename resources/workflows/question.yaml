@@ -1,0 +1,14 @@
+name: Question
+description: Answer a question about the project. One read-only agent, no code changes, no checks.
+track: quick
+steps:
+  - id: answer
+    agent: architect
+    tier: standard
+    task: >-
+      Answer the user's question about this project directly and briefly, from the code and the .aiw/ memory.
+      Read files as needed. Do not edit anything and do not run commands that change state.
+      Start with the answer itself, then the evidence (files, lines) only as far as it helps.
+      If acting on it needs a code change, say what you would change and end with one line the user can send
+      as a new request to have Ghost do it.
+    reads: [request, project-context, architecture, learnings]

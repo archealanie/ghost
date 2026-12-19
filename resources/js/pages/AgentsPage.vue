@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import PageHeader from '../components/PageHeader.vue';
+import AgentEditor from '../components/AgentEditor.vue';
 import { useDashboardStore } from '../stores/dashboard';
 import { useOrgState } from '../composables/useOrgState';
-import { ENGINE_LABELS, STEP_TASKS, modelFor, phaseColor } from '../lib/agents';
+import { ENGINE_LABELS, PHASES, STEP_LABELS, modelFor, phaseColor, runtimeFor } from '../lib/agents';
 import { api } from '../lib/api';
 import { ago, tokens } from '../lib/format';
 
@@ -12,6 +13,36 @@ const org = useOrgState(store);
 const list = ref([]);
 const error = ref('');
 const TIERS = ['deep', 'standard', 'fast'];
+const workflows = ref([]);
+const editing = ref(null); // the agent open in the editor
+
+// What each agent does: every workflow step it runs, from the workflow definitions.
+// "developer" steps are run by Backend Dev or Frontend Dev.
+const WHEN = { security_sensitive: 'the change touches auth, input, uploads or queries', story_security: 'the story is marked Security: yes' };
+const WORKFLOW_ORDER = ['new_project', 'feature', 'adjustment', 'bugfix', 'question', 'onboarding'];
+const duties = computed(() => {
+    const out = {};
+    const sorted = [...workflows.value].sort((a, b) => (WORKFLOW_ORDER.indexOf(a.key) + 99) % 99 - (WORKFLOW_ORDER.indexOf(b.key) + 99) % 99);
+    for (const wf of sorted) {
+        for (const s of wf.steps) {
+            const keys = s.agent === 'developer' ? ['backend', 'frontend'] : [s.agent];
+            for (const k of keys) {
+                (out[k] ??= []).push({
+                    id: `${wf.key}-${s.id}`,
+                    workflow: wf.name,
+                    step: STEP_LABELS[s.id] ?? s.id,
+                    task: s.task,
+                    writes: s.writes,
+                    edits: s.mode === 'edit',
+                    perStory: s.per_story,
+                    gate: s.gate,
+                    when: s.when ? (WHEN[s.when] ?? s.when) : null,
+                });
+            }
+        }
+    }
+    return out;
+});
 
 const RULES = {
     pm: 'Standard tier; bumped to deep for high-complexity requests.',
@@ -20,38 +51,17 @@ const RULES = {
     backend: 'Standard tier; escalates one tier after a failed attempt.',
     frontend: 'Standard tier; escalates one tier after a failed attempt.',
     devops: 'Standard tier for config, Docker and shell work.',
-    reviewer: 'Deep tier, and never the same vendor that wrote the code.',
+    reviewer: 'Standard tier; deep for high complexity, security-sensitive work or a second failed round. Never the same vendor that wrote the code.',
     qa: 'Standard tier, runs the suite and writes missing tests.',
     security: 'Deep tier; runs only when the work touches auth, input, uploads or queries.',
     writer: 'Fast tier: docs and changelogs are cheap-model work.',
 };
 
-const engines = computed(() =>
-    store.engineList.map((e) => {
-        const h = e.health;
-        const ready = e.enabled && (h ? h.ok : true);
-        const budget = e.monthly_budget_usd;
-        return {
-            ...e,
-            ready,
-            stateLabel: !e.enabled ? 'Off' : h && !h.ok ? 'Check' : 'Ready',
-            stateColor: !e.enabled ? 'var(--muted)' : h && !h.ok ? 'var(--amber)' : 'var(--green)',
-            authText:
-                { claude: 'Signed in through the claude CLI inside the worker', codex: 'Signed in through Codex CLI with ChatGPT login', gemini: 'Paid API key from .env', openai: 'API key from .env · text only, no tool use' }[e.key] ?? e.auth,
-            usageLabel: budget ? 'Spend this month' : 'Billing',
-            usage: budget ? `$${(e.spend_usd ?? 0).toFixed(2)} / $${budget}` : 'your plan',
-            pct: budget ? `${Math.min(100, ((e.spend_usd ?? 0) / budget) * 100)}%` : '0%',
-            models: TIERS.map((t) => modelFor(store.engineList, e.key, t)).filter((m, i, a) => a.indexOf(m) === i),
-            version: h?.version,
-        };
-    }),
-);
-
 const agents = computed(() =>
     list.value.map((a) => {
         const st = org.status.value[a.key] ?? 'idle';
         const last = store.activity.find((r) => r.agent_key === a.key);
-        const map = { working: ['Working', '--blue'], done: ['Done', '--green'], failed: ['Failed', '--red'], 'waiting on you': ['Needs you', '--amber'], idle: ['Idle', '--muted'] };
+        const map = { working: ['Working', '--info'], done: ['Done', '--green'], failed: ['Failed', '--red'], 'waiting on you': ['Needs you', '--amber'], idle: ['Idle', '--muted'] };
         const [label, v] = map[st] ?? map.idle;
         const engine = a.default_engine;
         const tier = a.tier;
@@ -61,9 +71,13 @@ const agents = computed(() =>
             sLabel: label,
             sColor: `var(${v})`,
             sBg: `color-mix(in srgb, var(${v}) 15%, transparent)`,
-            task: last ? `${last.status === 'running' ? 'Now' : 'Last'}: ${STEP_TASKS[last.step] ?? last.step}${last.artifact ? ` → ${last.artifact}` : ''}` : 'No runs yet in this project',
-            engineLabel: `${ENGINE_LABELS[engine] ?? engine} · ${modelFor(store.engineList, engine, tier)}${a.pinned ? ' (pinned)' : ''}`,
+            // What it really ran on last time (the CLI reports the full model id), in this project.
+            lastRun: last?.engine ? { engine: ENGINE_LABELS[last.engine] ?? last.engine, model: last.model || null, ago: last.started_at ?? last.created_at ?? null } : null,
+            rt: a.model ? { ...runtimeFor(store.engineList, engine, tier), model: a.model, effort: null } : runtimeFor(store.engineList, engine, tier),
             rule: RULES[a.key] ?? 'Router decides.',
+            duties: duties.value[a.key] ?? [],
+            steps: [...new Set((duties.value[a.key] ?? []).map((d) => d.step))],
+            workflowCount: new Set((duties.value[a.key] ?? []).map((d) => d.workflow)).size,
             color: phaseColor(a.key),
         };
     }),
@@ -78,97 +92,168 @@ async function save(agent, patch) {
         error.value = e.message;
     }
 }
-const setAuto = (a) => save(a, { default_engine: a.auto_engine, tier: null });
+const setAuto = (a) => save(a, { default_engine: a.auto_engine, tier: null, model: null });
 const setManual = (a) => save(a, { tier: a.tier });
 const allAuto = () => Promise.all(list.value.filter((a) => a.pinned).map(setAuto));
+
+// The cards grouped by phase, in the order work flows.
+const PHASE_LABELS = { PLAN: ['Plan', 'Scope, requirements and design'], BUILD: ['Build', 'Code, UI and environment'], VERIFY: ['Verify', 'Review, tests and security'], SHIP: ['Ship', 'Docs and handoff'] };
+const groups = computed(() =>
+    PHASES.map((p) => ({ key: p.name, label: PHASE_LABELS[p.name]?.[0] ?? p.name, sub: PHASE_LABELS[p.name]?.[1] ?? '', color: p.color, agents: agents.value.filter((a) => p.keys.includes(a.key)) })).filter((g) => g.agents.length),
+);
+const segBtn = (on) => ({ font: 'inherit', fontSize: '11.5px', fontWeight: 600, minHeight: '26px', padding: '0 10px', border: 0, borderRadius: '6px', cursor: 'pointer', background: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accentText)' : 'var(--muted)' });
+
+function onSaved(updated) {
+    list.value = list.value.map((a) => (a.id === updated.id ? { ...a, ...updated } : a));
+}
 
 async function toggle(a) {
     await save(a, { enabled: !a.enabled });
 }
 
-async function checkHealth() {
-    await api.post('/health');
-    setTimeout(() => store.loadMeta(), 4000);
-}
 
 onMounted(async () => {
     if (!store.project && store.projectId) store.load();
     list.value = await api.get('/agents');
+    workflows.value = await api.get('/workflows').catch(() => []);
     store.loadMeta();
+    if (store.projectId) store.loadSkills(store.projectId).catch(() => {});
 });
+// The current project's skills each agent uses (assigned on Tuning or in the agent's editor).
+const skillsOf = (key) => (store.skillsProject === store.projectId ? store.skills.filter((x) => x.agents.includes(key)) : []);
 </script>
 
 <template>
-    <main style="flex: 999 1 560px; min-width: 0; padding: 28px 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px">
-        <PageHeader title="Agents" sub="Nine roles, with Dev split into Backend and Frontend. Each runs on whichever engine the router picks, or the one you pin." />
-
-        <section aria-label="Engines" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px">
-            <div v-for="e in engines" :key="e.key" class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-                    <span style="font-weight: 700; font-size: 15px">{{ e.label }}</span>
-                    <span :style="{ fontSize: '12px', fontWeight: 600, color: e.stateColor, display: 'inline-flex', alignItems: 'center', gap: '6px' }"><span class="dot" :style="{ background: e.stateColor }" />{{ e.stateLabel }}</span>
-                </div>
-                <div style="font-size: 12px; color: var(--muted)">{{ e.authText }}<span v-if="e.version" class="mono"> · {{ e.version }}</span></div>
-                <div style="display: flex; justify-content: space-between; font-size: 12px"><span style="color: var(--muted)">{{ e.usageLabel }}</span><span class="mono">{{ e.usage }}</span></div>
-                <div style="height: 5px; background: var(--border); border-radius: 5px; overflow: hidden"><div :style="{ height: '5px', width: e.pct, background: 'var(--accent)' }" /></div>
-                <div style="display: flex; gap: 4px; flex-wrap: wrap"><span v-for="m in e.models" :key="m" class="chip" style="font-size: 11px">{{ m }}</span></div>
-            </div>
-        </section>
-
-        <section class="card" aria-label="Routing policy" style="padding: 16px 18px; display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; justify-content: space-between">
-            <div style="flex: 1 1 420px; min-width: 0">
-                <div class="lbl">Auto routing rules</div>
-                <ul style="margin: 8px 0 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px">
-                    <li>Architecture, review and security: the deep tier (strongest reasoning model).</li>
-                    <li>Code edits: standard tier. Escalate one tier after a failed attempt or on COMPLEXITY: high.</li>
-                    <li>The reviewer runs on another vendor than the developer, for a second opinion.</li>
-                    <li>Docs and summaries: fast tier. A rate-limited or over-budget engine falls back to the next (Claude, Codex, Gemini).</li>
-                    <li>Per project: pin agents in <span class="mono">.aiw/config.yaml</span>; per story: <span class="mono">engine:</span> / <span class="mono">tier:</span> lines in the story.</li>
-                </ul>
-            </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap">
+    <main style="flex: 999 1 560px; min-width: 0; padding: 28px 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 22px">
+        <PageHeader title="Agents" sub="Ten roles in four phases. Each runs on the engine and model the router picks, or the ones you pin.">
+            <template #actions>
                 <button class="btn" type="button" @click="allAuto">Set all to Auto</button>
-                <button class="btn" type="button" @click="checkHealth">Run health check</button>
-                <RouterLink class="btn" to="/settings">Edit rules</RouterLink>
-            </div>
-        </section>
+                <RouterLink class="btn" to="/engines">Engines and sign-in</RouterLink>
+            </template>
+        </PageHeader>
+
+        <details class="card" style="padding: 12px 16px">
+            <summary style="cursor: pointer; font-size: 13px; font-weight: 600">How Auto picks engine and model</summary>
+            <ul style="margin: 10px 0 4px; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; color: var(--muted)">
+                <li>Architecture and security: the deep tier (strongest reasoning model). Review: standard, deep for high complexity, security-sensitive work or a second failed round.</li>
+                <li>Code edits: standard tier. Escalate one tier after a failed attempt or on COMPLEXITY: high.</li>
+                <li>The reviewer runs on another vendor than the developer, for a second opinion.</li>
+                <li>Docs and summaries: fast tier. A rate-limited or over-budget engine falls back to the next (Claude, Codex, Gemini).</li>
+                <li>Per project: pin agents in <span class="mono">.aiw/config.yaml</span>; per story: <span class="mono">engine:</span> / <span class="mono">tier:</span> lines in the story. <RouterLink to="/settings">Edit rules</RouterLink></li>
+            </ul>
+        </details>
         <p v-if="error" role="alert" style="margin: 0; color: var(--red)">{{ error }}</p>
 
-        <section aria-label="Agents" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px">
-            <article v-for="a in agents" :key="a.id" class="card" :style="{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', opacity: a.enabled ? 1 : 0.6 }">
-                <div style="display: flex; gap: 12px; align-items: flex-start">
-                    <span aria-hidden="true" :style="{ width: '40px', height: '40px', borderRadius: '10px', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '13px', background: `color-mix(in srgb, ${a.color} 18%, transparent)`, color: a.color }">{{ a.initials }}</span>
-                    <div style="flex-grow: 1; min-width: 0">
-                        <h2 style="margin: 0; font-size: 15px; font-weight: 600">{{ a.name }}</h2>
-                        <div style="font-size: 12px; color: var(--muted)">{{ a.role }}</div>
+        <section v-for="g in groups" :key="g.key" :aria-label="`${g.label} agents`" style="display: flex; flex-direction: column; gap: 10px">
+            <h2 style="margin: 0; display: flex; align-items: baseline; gap: 10px; font-size: 13px">
+                <span :style="{ color: g.color, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', display: 'inline-flex', alignItems: 'center', gap: '6px' }"><span class="dot" aria-hidden="true" :style="{ background: g.color }" />{{ g.label }}</span>
+                <span style="font-weight: 400; color: var(--muted); font-size: 12px">{{ g.sub }}</span>
+            </h2>
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px">
+                <article v-for="a in g.agents" :key="a.id" class="card" :style="{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px', opacity: a.enabled ? 1 : 0.55 }">
+                    <!-- Who: name, role, status, edit, on/off. -->
+                    <header style="display: flex; gap: 10px; align-items: center">
+                        <span aria-hidden="true" :style="{ width: '36px', height: '36px', borderRadius: '10px', flex: 'none', display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: '12.5px', background: `color-mix(in srgb, ${a.color} 18%, transparent)`, color: a.color }">{{ a.initials }}</span>
+                        <div style="flex: 1 1 auto; min-width: 0">
+                            <h3 style="margin: 0; font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+                                {{ a.name }}<span v-if="a.customized" class="chip" style="font-size: 10.5px; padding: 0 7px; font-weight: 600; color: var(--amber)" title="Name, role or instructions changed by you">edited</span>
+                                <span class="chip" :style="{ fontSize: '10.5px', padding: '0 7px', color: a.sColor, background: a.sBg, borderColor: 'transparent', fontWeight: 600 }"><span class="dot" :style="{ background: a.sColor }" />{{ a.sLabel }}</span>
+                            </h3>
+                            <div style="font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis" :title="a.role">{{ a.role }}</div>
+                        </div>
+                    </header>
+
+                    <!-- Engine and model: what it is set to, and what it really ran on last time. -->
+                    <div style="background: var(--panel2); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px">
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                            <span class="lbl" style="margin: 0">{{ a.pinned ? 'Pinned by you' : 'Picked by the router' }}</span>
+                            <div role="group" :aria-label="`Engine and model for ${a.name}`" style="flex: none; display: inline-flex; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 2px">
+                                <button type="button" :aria-pressed="!a.pinned" :style="segBtn(!a.pinned)" @click="setAuto(a)">Auto</button>
+                                <button type="button" :aria-pressed="a.pinned" :style="segBtn(a.pinned)" @click="setManual(a)">Manual</button>
+                            </div>
+                        </div>
+                        <dl style="margin: 0; display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 5px 10px; font-size: 12.5px; align-items: baseline">
+                            <dt style="color: var(--muted)">Engine</dt>
+                            <dd style="margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px">
+                                <span style="font-weight: 600">{{ a.rt.product }}</span>
+                                <span v-if="a.rt.version" class="mono" style="font-size: 11px; color: var(--muted)">v{{ a.rt.version }}</span>
+                                <template v-if="a.rt.access">
+                                    <span class="dot" :style="{ background: a.rt.accessColor, alignSelf: 'center' }" />
+                                    <RouterLink v-if="a.rt.accessColor === 'var(--amber)'" to="/engines" :style="{ color: a.rt.accessColor, fontSize: '11.5px' }">{{ a.rt.access }} · sign in</RouterLink>
+                                    <span v-else :style="{ color: a.rt.accessColor, fontSize: '11.5px' }">{{ a.rt.access }}</span>
+                                </template>
+                            </dd>
+                            <dt style="color: var(--muted)">Model</dt>
+                            <dd style="margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px">
+                                <span class="mono" style="font-weight: 600; overflow-wrap: anywhere">{{ a.rt.model }}</span>
+                                <span style="font-size: 11.5px; color: var(--muted)">{{ a.model ? 'exact id' : `${a.tier} tier` }}{{ a.rt.effort ? ` · ${a.rt.effort} effort` : '' }}</span>
+                            </dd>
+                            <dt style="color: var(--muted)">Last run</dt>
+                            <dd style="margin: 0; font-size: 12px">
+                                <template v-if="a.lastRun"><span style="font-weight: 600">{{ a.lastRun.engine }}</span> · <span class="mono">{{ a.lastRun.model ?? 'model not reported' }}</span></template>
+                                <span v-else style="color: var(--muted)">no runs in this project yet</span>
+                            </dd>
+                        </dl>
+                        <div v-if="!a.pinned" style="font-size: 11.5px; color: var(--muted); line-height: 1.45">Auto: {{ a.rule }}</div>
+                        <div v-else style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+                            <select :aria-label="`Engine for ${a.name}`" :value="a.default_engine" style="min-height: 30px; font-size: 12.5px" @change="save(a, { default_engine: $event.target.value, tier: a.tier, model: null })">
+                                <option v-for="e in store.engineList" :key="e.key" :value="e.key" :disabled="!e.enabled">{{ e.product ?? e.label }}{{ e.enabled ? '' : ' (off)' }}</option>
+                            </select>
+                            <select :aria-label="`Model for ${a.name}`" :value="a.model ? '__custom' : a.tier" style="min-height: 30px; font-size: 12.5px" @change="save(a, { tier: $event.target.value, model: null })">
+                                <option v-if="a.model" value="__custom" disabled>{{ a.model }} (exact id)</option>
+                                <option v-for="t in TIERS" :key="t" :value="t">{{ t }} · {{ modelFor(store.engineList, a.default_engine, t) }}</option>
+                            </select>
+                        </div>
                     </div>
-                    <span class="chip" :style="{ color: a.sColor, background: a.sBg, borderColor: 'transparent', fontWeight: 600 }"><span class="dot" :style="{ background: a.sColor }" />{{ a.sLabel }}</span>
-                </div>
-                <div style="font-size: 13px; min-height: 38px; overflow-wrap: anywhere">{{ a.task }}</div>
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 12px">
-                    <span style="font-size: 13px"><span style="color: var(--muted)">Engine</span> <span style="font-weight: 600">{{ a.engineLabel }}</span></span>
-                    <div role="group" aria-label="Model selection" style="display: inline-flex; background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 2px">
-                        <button type="button" :aria-pressed="!a.pinned" :style="{ font: 'inherit', fontSize: '12px', fontWeight: 600, minHeight: '30px', padding: '0 12px', border: 0, borderRadius: '6px', cursor: 'pointer', background: !a.pinned ? 'var(--accent)' : 'transparent', color: !a.pinned ? 'var(--accentText)' : 'var(--muted)' }" @click="setAuto(a)">Auto</button>
-                        <button type="button" :aria-pressed="a.pinned" :style="{ font: 'inherit', fontSize: '12px', fontWeight: 600, minHeight: '30px', padding: '0 12px', border: 0, borderRadius: '6px', cursor: 'pointer', background: a.pinned ? 'var(--accent)' : 'transparent', color: a.pinned ? 'var(--accentText)' : 'var(--muted)' }" @click="setManual(a)">Manual</button>
+
+                    <!-- Their work: steps, then the full list on demand. -->
+                    <div style="display: flex; flex-direction: column; gap: 6px">
+                        <div v-if="a.steps.length" style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center">
+                            <span v-for="st in a.steps" :key="st" class="chip" :style="{ fontSize: '11.5px', color: 'var(--text)', borderColor: `color-mix(in srgb, ${a.color} 45%, var(--border))`, background: `color-mix(in srgb, ${a.color} 10%, var(--panel2))` }">{{ st }}</span>
+                        </div>
+                        <p v-else style="margin: 0; font-size: 12px; color: var(--muted)">Not used by any workflow yet.</p>
+                        <div v-if="skillsOf(a.key).length" style="font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="skillsOf(a.key).map((x) => x.name).join(', ')">
+                            Skills: <span v-for="(sk, i) in skillsOf(a.key)" :key="sk.slug" :style="{ color: sk.enabled ? 'var(--accent)' : 'var(--muted)', textDecoration: sk.enabled ? 'none' : 'line-through' }">{{ i ? ', ' : '' }}{{ sk.name }}</span>
+                        </div>
+                        <details v-if="a.duties.length" class="duties">
+                            <summary style="cursor: pointer; font-size: 12px; color: var(--accent); font-weight: 600">What it does in {{ a.workflowCount }} workflow{{ a.workflowCount === 1 ? '' : 's' }}</summary>
+                            <ul style="margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px">
+                                <li v-for="d in a.duties" :key="d.id" style="padding: 8px 10px; border-radius: 8px; background: var(--panel2); display: flex; flex-direction: column; gap: 4px">
+                                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px">
+                                        <span style="color: var(--muted)">{{ d.workflow }}</span>
+                                        <span aria-hidden="true" style="color: var(--muted)">›</span>
+                                        <span style="font-weight: 600">{{ d.step }}</span>
+                                        <span class="chip" style="font-size: 10.5px; padding: 0 7px" :style="{ color: d.edits ? 'var(--amber)' : 'var(--muted)' }">{{ d.edits ? 'edits code' : 'read only' }}</span>
+                                        <span v-if="d.perStory" class="chip" style="font-size: 10.5px; padding: 0 7px">per story</span>
+                                        <span v-if="d.gate" class="chip" style="font-size: 10.5px; padding: 0 7px" title="Can stop for your approval">asks you</span>
+                                    </div>
+                                    <p v-if="d.task" style="margin: 0; font-size: 12px; line-height: 1.5; color: var(--text)">{{ d.task }}</p>
+                                    <div v-if="d.writes || d.when" style="font-size: 11px; color: var(--muted)">
+                                        <span v-if="d.writes">Writes <span class="mono">{{ d.writes }}</span></span>
+                                        <span v-if="d.writes && d.when"> · </span>
+                                        <span v-if="d.when">Only when {{ d.when }}</span>
+                                    </div>
+                                </li>
+                            </ul>
+                        </details>
                     </div>
-                </div>
-                <div v-if="!a.pinned" style="font-size: 12px; color: var(--muted); background: var(--panel2); border-radius: 8px; padding: 8px 10px">Auto: {{ a.rule }}</div>
-                <div v-else style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
-                    <select :aria-label="`Engine for ${a.name}`" :value="a.default_engine" @change="save(a, { default_engine: $event.target.value, tier: a.tier })">
-                        <option v-for="e in store.engineList" :key="e.key" :value="e.key" :disabled="!e.enabled">{{ e.label }}{{ e.enabled ? '' : ' (off)' }}</option>
-                    </select>
-                    <select :aria-label="`Tier for ${a.name}`" :value="a.tier" @change="save(a, { tier: $event.target.value })">
-                        <option v-for="t in TIERS" :key="t" :value="t">{{ t }} · {{ modelFor(store.engineList, a.default_engine, t) }}</option>
-                    </select>
-                </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted)">
-                    <span>{{ a.runs_count ?? 0 }} runs{{ a.last_run_at ? ` · last ${ago(a.last_run_at)}` : '' }}</span>
-                    <span>{{ tokens(a.tokens) }} tokens</span>
-                </div>
-                <label style="display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); cursor: pointer">
-                    <input type="checkbox" :checked="a.enabled" style="width: 16px; height: 16px; padding: 0" @change="toggle(a)" />Enabled
-                </label>
-            </article>
+
+                    <!-- Activity, then the card's actions at the lower right. -->
+                    <footer style="margin-top: auto; border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 8px">
+                        <div style="display: flex; align-items: center; gap: 8px">
+                            <span style="flex: 1 1 auto; min-width: 0; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ a.runs_count ?? 0 }} runs · {{ tokens(a.tokens) }} tokens{{ a.last_run_at ? ` · last ${ago(a.last_run_at)}` : '' }}</span>
+                            <button type="button" class="btn" style="min-height: 28px; padding: 0 12px; font-size: 12px" :aria-label="`Edit ${a.name}`" @click="editing = a">Edit</button>
+                            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer">
+                                <button type="button" role="switch" :aria-checked="a.enabled" :aria-label="`${a.name} ${a.enabled ? 'enabled' : 'disabled'}`" :title="a.enabled ? 'On: runs when its step comes up. Click to turn off.' : 'Off: its steps are skipped. Click to turn on.'" :style="{ flex: 'none', width: '34px', height: '20px', borderRadius: '999px', border: 0, padding: '2px', cursor: 'pointer', background: a.enabled ? 'var(--accent)' : 'var(--border)', display: 'flex', justifyContent: a.enabled ? 'flex-end' : 'flex-start' }" @click="toggle(a)">
+                            <span aria-hidden="true" style="width: 16px; height: 16px; border-radius: 50%; background: #fff" />
+                        </button>
+                                {{ a.enabled ? 'On' : 'Off' }}
+                            </label>
+                        </div>
+                    </footer>
+                </article>
+            </div>
         </section>
+        <AgentEditor v-if="editing" :agent="editing" @saved="onSaved" @close="editing = null" />
     </main>
 </template>

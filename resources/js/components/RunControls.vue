@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { useDashboardStore } from '../stores/dashboard';
+import StopButton from './StopButton.vue';
 
 const store = useDashboardStore();
 const switching = ref(false);
@@ -36,7 +37,7 @@ async function doSwitch() {
         <div class="lbl">Controls</div>
         <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
             <button class="btn" type="button" :disabled="!active || busy" @click="store.togglePause()">{{ store.paused ? 'Resume' : 'Pause' }}</button>
-            <button class="btn" type="button" :disabled="!active || busy" style="color: var(--red)" @click="run('stop')">Stop</button>
+            <StopButton @error="(e) => (error = e.message)" />
         </div>
         <button v-if="!switching" class="btn" type="button" :disabled="!active" style="width: 100%" @click="switching = true; engine = pinned ?? 'auto'">
             Switch engine mid-run…<span v-if="pinned" class="chip" style="margin-left: 4px">pinned: {{ pinned }}</span>
@@ -52,7 +53,7 @@ async function doSwitch() {
         </div>
         <p v-if="error" style="margin: 0; color: var(--red); font-size: 12px">{{ error }}</p>
         <p style="margin: 0; font-size: 12px; color: var(--muted)">
-            Pause takes effect after the current step. Stop sends Ctrl+C to the CLI in the worker and keeps files as they are on disk. Switching restarts the current step on the new engine.
+            Pause takes effect after the current step. Stop sends Ctrl+C to the agent and everything it started, then SIGTERM and SIGKILL if needed; nothing else starts and files stay as they are on disk. Switching restarts the current step on the new engine.
         </p>
     </section>
 </template>

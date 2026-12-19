@@ -1,5 +1,8 @@
+// Every time shown in Ghost uses this zone (config ghost.timezone, default Asia/Manila).
+export const TZ = (typeof document !== 'undefined' && document.querySelector('meta[name="ghost-timezone"]')?.content) || 'Asia/Manila';
+
 export const time = (iso) =>
-    iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '';
+    iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: TZ }) : '';
 
 export const tokens = (n) => `${((n ?? 0) / 1000).toFixed(1)}k`;
 
@@ -26,3 +29,15 @@ export const clock = (from, to = null) => {
     const ss = String(s % 60).padStart(2, '0');
     return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 };
+
+// Shared elapsed times so every page shows the same numbers.
+export const FINISHED = ['completed', 'failed', 'stopped', 'rejected'];
+
+// Whole request: from creation until it finished (or now while it is still going).
+export const requestElapsed = (req, now = Date.now()) =>
+    req?.created_at ? clock(req.created_at, FINISHED.includes(req.status) ? req.updated_at : new Date(now)) : '';
+
+// The step that is running right now: its latest running run, from its start until now.
+export const currentRun = (req) => [...(req?.runs ?? [])].reverse().find((r) => r.status === 'running') ?? null;
+export const stepElapsed = (run, now = Date.now()) =>
+    run?.started_at ? clock(run.started_at, run.finished_at ?? new Date(now)) : '';

@@ -54,7 +54,11 @@ export function useHandoffs(store) {
             }
         }
 
-        if (req.status === 'completed') items.push({ from: 'ghost', to: 'you', text: `Done: ${req.title}`, kind: 'done', at: req.updated_at, engine: '' });
+        if (req.status === 'completed') {
+            // A question ends with its answer, shown in full in the feed.
+            const answer = req.type === 'question' && req.summary;
+            items.push({ from: 'ghost', to: 'you', text: answer ? `Answered: ${req.title}` : `Done: ${req.title}`, detail: answer || null, kind: 'done', at: req.updated_at, engine: '' });
+        }
         if (req.status === 'failed') items.push({ from: 'ghost', to: 'you', text: req.summary ?? 'Run failed', kind: 'issue', at: req.updated_at, engine: '' });
 
         return items;

@@ -37,10 +37,10 @@ class DemoSeeder extends Seeder
             'type' => RequestType::Feature, 'workflow' => 'feature',
             'title' => 'SMS appointment reminders',
             'body' => 'Send patients an SMS reminder 24 hours before their appointment. Clinic admins can turn reminders on or off and edit the message template. Skip cancelled appointments. Log every send.',
-            'engine_mode' => 'auto', 'gates' => ['plan' => true, 'architecture' => true, 'review' => false, 'merge' => true],
+            'engine_mode' => 'auto', 'gates' => ['plan' => true, 'architecture' => true, 'review' => false, 'handoff' => true],
             'overrides' => ['agents' => []], 'budget_tokens' => 800000,
             'status' => RequestStatus::Running, 'current_step' => 'implement',
-            'branch' => 'aiw/1-sms-appointment-reminders', 'base_branch' => 'main',
+            'start_branch' => 'main', 'start_head' => 'a1b2c3d',
         ]);
 
         $req->forceFill(['created_at' => now()->subMinutes(30)])->save();
@@ -94,7 +94,7 @@ class DemoSeeder extends Seeder
         $done = $inv->workRequests()->create([
             'type' => RequestType::Bugfix, 'workflow' => 'bugfix', 'title' => 'Stock count goes negative on concurrent orders',
             'body' => 'Two orders at once can push stock below zero.', 'engine_mode' => 'auto', 'status' => RequestStatus::Completed,
-            'branch' => 'aiw/2-stock-count-goes-negative', 'base_branch' => 'main', 'budget_tokens' => 800000,
+            'start_branch' => 'main', 'start_head' => 'e4f5a6b', 'budget_tokens' => 800000,
         ]);
         foreach ([['reproduce', 'qa', 'codex'], ['implement', 'backend', 'claude'], ['review', 'reviewer', 'codex'], ['verify', 'qa', 'codex'], ['docs', 'writer', 'claude']] as $i => [$step, $agent, $engine]) {
             $done->runs()->create(['agent_id' => $a[$agent]->id, 'step' => $step, 'engine' => $engine, 'tier' => 'standard', 'status' => RunStatus::Succeeded, 'prompt' => '…', 'output' => 'ok',

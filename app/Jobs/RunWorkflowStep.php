@@ -36,11 +36,18 @@ class RunWorkflowStep implements ShouldQueue
         }
     }
 
+    /** A crash never ends the run: it pauses with the reason, and "continue" picks the step up again. */
     public function failed(Throwable $e): void
     {
-        WorkRequest::whereKey($this->workRequestId)->update([
-            'status' => RequestStatus::Failed,
-            'summary' => Str::limit("Step {$this->step} crashed: ".$e->getMessage(), 2000),
-        ]);
+        $request = WorkRequest::with('project')->find($this->workRequestId);
+        if (! $request) {
+            return;
+        }
+        try {
+            app(WorkflowRunner::class)->holdAfterCrash($request, $this->step, $this->feedback, $e);
+        } catch (Throwable) {
+            $request->forceFill(['status' => RequestStatus::Paused, 'pending_step' => $this->step, 'pending_feedback' => $this->feedback,
+                'summary' => Str::limit("Ghost hit an error on {$this->step}: ".$e->getMessage(), 2000)])->save();
+        }
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\AgentRun;
+use App\Services\ReviewFindings;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -24,6 +25,8 @@ class AgentRunResource extends JsonResource
             'artifact' => $this->artifact,
             'cost_usd' => $this->cost_usd,
             'status' => $this->status->value,
+            'verdict' => ReviewFindings::isRound($this->step, $this->status) ? ReviewFindings::outcome($this->status, $this->verdict) : null,
+            'findings' => $this->findings,
             'output' => $this->output,
             'tokens_in' => $this->tokens_in,
             'tokens_out' => $this->tokens_out,

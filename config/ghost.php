@@ -6,20 +6,82 @@ use App\Engines\GeminiEngine;
 use App\Engines\OpenAIEngine;
 
 return [
+    // Time zone for every time Ghost shows you (UI, memory notes). Storage stays UTC.
+    'timezone' => env('GHOST_TIMEZONE', 'Asia/Manila'),
+
     // Folders Ghost may onboard. A project path must sit under one of these.
-    'projects_roots' => array_filter(explode(',', (string) env('GHOST_PROJECTS_ROOT_IN_CONTAINER', env('GHOST_PROJECTS_ROOT', '')))),
+    // Live updates bigger than this are shortened (Reverb refuses messages over its 10 KB default).
+    'broadcast_max_bytes' => (int) env('GHOST_BROADCAST_MAX_BYTES', 8000),
+
+    'projects_roots' => array_values(array_filter([
+        ...explode(',', (string) env('GHOST_PROJECTS_ROOT_IN_CONTAINER', env('GHOST_PROJECTS_ROOT', ''))),
+        // A separate folder for trying Ghost out, so test projects stay out of your real projects folder.
+        (string) env('GHOST_PLAYGROUND_ROOT_IN_CONTAINER', env('GHOST_PLAYGROUND_ROOT', '')),
+    ])),
 
     'agent_timeout' => (int) env('GHOST_AGENT_TIMEOUT', 1800),
 
+    // Every agent CLI runs in ghost-jail (Linux Landlock): it can open only its project folder, the CLIs'
+    // home (login, caches) and /tmp read-write, and system folders read-only. Other projects, Ghost's own
+    // source and .env, and other processes (their environment, signals) are out of reach.
+    'jail' => [
+        'enabled' => (bool) env('GHOST_AGENT_JAIL', true),
+        'binary' => env('GHOST_JAIL_BINARY', 'ghost-jail'),
+        'read_write' => ['~', '/tmp', '/var/tmp', '/dev'],
+        'read_only' => ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/opt', '/proc', '/sys', '/run'],
+    ],
+
+    // Claude's shell commands go through ghost-bash-guard first: no root, no remote machines, no Docker,
+    // no publishing, no downloads piped into a shell, no rm of the project, home or system.
+    'bash_guard' => (bool) env('GHOST_BASH_GUARD', true),
+
     'agent_queue' => env('GHOST_AGENT_QUEUE', 'agents'),
 
-    // Fix loops per story before Ghost stops and asks you (plan: at most 3).
-    'max_fix_rounds' => (int) env('GHOST_MAX_FIX_ROUNDS', 3),
+    // CLI sign-ins and sign-in checks run here (engine-auth container), never behind an agent run.
+    'auth_queue' => env('GHOST_AUTH_QUEUE', 'engine-auth'),
+
+    // Failing checks climb a fixed ladder per story (WorkflowRunner::climb): retry one tier up, another
+    // engine on deep, the Architect's diagnosis, another engine again, then pause and tell you. No skip.
 
     // Default approval gates for a new request. ask = stop for you, auto = continue.
-    'gates' => ['plan' => true, 'architecture' => true, 'review' => false, 'merge' => true],
+    'gates' => ['plan' => true, 'architecture' => true, 'design' => true, 'environment' => true, 'review' => false, 'handoff' => true],
+
+    // Host ports Ghost publishes. A project's Docker stack must use others (ProjectEnvironment).
+    'reserved_ports' => [env('APP_PORT', 8080), env('REVERB_HOST_PORT', 8081), env('VITE_PORT', 5173), env('FORWARD_DB_PORT', 3307)],
+
+    // Cached re-reads (prompt cache hits) count at this weight in budgets and cost: they are billed at about 10%.
+    'cached_token_weight' => (float) env('GHOST_CACHED_TOKEN_WEIGHT', 0.1),
+
+    // Shared skill library: skills you can add to any project (Tuning > Skills > Library).
+    'skill_library' => env('GHOST_SKILL_LIBRARY', storage_path('app/skill-library')),
 
     'default_budget_tokens' => (int) env('GHOST_DEFAULT_BUDGET_TOKENS', 800000),
+
+    // Build stories: each runs implement, review and test, so the PRD's stories are merged (same side,
+    // in order) down to at most `max`. With the default budget, the run's budget grows by
+    // `budget_per_story` per build story (a budget you type is kept).
+    'stories' => [
+        'max' => (int) env('GHOST_MAX_STORIES', 8),
+        'budget_per_story' => (int) env('GHOST_BUDGET_PER_STORY', 500000),
+    ],
+
+    // Stop: Ctrl+C to the agent's process group, then SIGTERM, then SIGKILL, this many seconds apart.
+    'stop_grace_seconds' => (float) env('GHOST_STOP_GRACE_SECONDS', 5),
+
+    /*
+     | Phase presets for the request composer. Each lists step ids; only those that exist in the
+     | chosen workflow are used. null = every step (the full cycle).
+     */
+    'phase_presets' => [
+        'full' => ['label' => 'Full cycle', 'steps' => null],
+        // Small changes: build, then one combined check by QA (tests, build, a look at the diff).
+        'quick' => ['label' => 'Quick fix', 'steps' => ['scaffold', 'implement', 'test', 'verify'], 'quick' => true],
+        'plan' => ['label' => 'Plan only', 'steps' => ['spec', 'brief', 'architecture', 'plan', 'prd', 'reproduce']],
+        'implement' => ['label' => 'Just implement', 'steps' => ['implement', 'scaffold']],
+        'implement_review' => ['label' => 'Implement + review', 'steps' => ['implement', 'scaffold', 'review']],
+        'review' => ['label' => 'Just review (current diff)', 'steps' => ['review']],
+        'test' => ['label' => 'Just test', 'steps' => ['test', 'verify']],
+    ],
 
     /*
      | Engines. Ghost runs each official CLI unmodified; each one owns its login.
@@ -29,17 +91,23 @@ return [
         'claude' => [
             'driver' => ClaudeEngine::class,
             'label' => 'Claude',
+            'product' => 'Claude Code CLI',
+            'runs' => 'claude -p',
             'auth' => 'CLI login',
             'kind' => 'agent',
             'binary' => env('GHOST_CLAUDE_BIN', 'claude'),
             'edit_tools' => env('GHOST_CLAUDE_EDIT_TOOLS', 'Read,Edit,Write,MultiEdit,Glob,Grep,Bash'),
             // Read-only steps may look at git history but not change anything.
             'read_tools' => 'Read,Glob,Grep,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*)',
+            // Let Claude Code load the project's own skills (.claude/skills/) when one fits the step.
+            'cli_skills' => (bool) env('GHOST_CLAUDE_CLI_SKILLS', true),
             'enabled' => (bool) env('GHOST_CLAUDE_ENABLED', true),
         ],
         'codex' => [
             'driver' => CodexEngine::class,
             'label' => 'Codex',
+            'product' => 'Codex CLI',
+            'runs' => 'codex exec',
             'auth' => 'ChatGPT login',
             'kind' => 'agent',
             'binary' => env('GHOST_CODEX_BIN', 'codex'),
@@ -50,6 +118,8 @@ return [
         'gemini' => [
             'driver' => GeminiEngine::class,
             'label' => 'Gemini',
+            'product' => 'Gemini CLI',
+            'runs' => 'gemini -p',
             'auth' => 'API key',
             'kind' => 'agent',
             'binary' => env('GHOST_GEMINI_BIN', 'gemini'),
@@ -62,6 +132,8 @@ return [
         'openai' => [
             'driver' => OpenAIEngine::class,
             'label' => 'OpenAI',
+            'product' => 'OpenAI API',
+            'runs' => 'POST /v1/responses',
             'auth' => 'API key',
             'kind' => 'chat',
             'api_key' => env('OPENAI_API_KEY'),
@@ -98,7 +170,8 @@ return [
     'agent_tiers' => [
         'pm' => 'standard', 'ba' => 'standard', 'architect' => 'deep',
         'backend' => 'standard', 'frontend' => 'standard', 'devops' => 'standard',
-        'reviewer' => 'deep', 'qa' => 'standard', 'security' => 'deep', 'writer' => 'fast',
+        // Reviewer: standard, moved to deep for COMPLEXITY: high, security-sensitive work or a second failed round (Router).
+        'reviewer' => 'standard', 'qa' => 'standard', 'security' => 'deep', 'writer' => 'fast',
     ],
 
     // Default engine per agent ("Auto" on the Agents screen). The reviewer still switches vendor when needed.

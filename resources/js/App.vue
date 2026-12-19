@@ -15,7 +15,8 @@ onMounted(async () => {
 
 <template>
     <div :class="rootClass" style="min-height: 100vh; display: flex; flex-wrap: wrap">
-        <div style="flex: 0 0 232px; max-width: 100%; display: flex; flex-direction: column">
+        <!-- min-width: 0 keeps long titles (Running now) from widening the sidebar; they truncate instead. -->
+        <div style="flex: 0 0 232px; max-width: 100%; min-width: 0; display: flex; flex-direction: column">
             <AppSidebar />
         </div>
         <RouterView />

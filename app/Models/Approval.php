@@ -11,12 +11,13 @@ class Approval extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['work_request_id', 'agent_run_id', 'kind', 'title', 'details', 'status', 'feedback', 'decided_at'];
+    protected $fillable = ['work_request_id', 'agent_run_id', 'kind', 'title', 'details', 'payload', 'status', 'feedback', 'decided_at'];
 
     protected function casts(): array
     {
         return [
             'status' => ApprovalStatus::class,
+            'payload' => 'array',
             'decided_at' => 'datetime',
         ];
     }
