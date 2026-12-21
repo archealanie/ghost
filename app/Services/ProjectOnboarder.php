@@ -38,7 +38,7 @@ class ProjectOnboarder
             ['title' => $kind === 'greenfield' ? 'Greenfield: empty folder' : 'Brownfield: existing code', 'detail' => $kind === 'greenfield' ? 'New project workflow' : $this->countFiles($real).' source files', 'tone' => 'accent'],
             ['title' => 'Stack', 'detail' => $stack ? implode(', ', $stack) : 'not detected', 'tone' => $stack ? 'green' : 'muted'],
             ['title' => 'Git', 'detail' => in_array('git', $stack, true) ? 'repository found. Ghost never changes git. You branch, commit and push.' : 'not a repo: Ghost works on files only. Tick git init if you want one.', 'tone' => in_array('git', $stack, true) ? 'green' : 'amber'],
-            ['title' => 'Memory', 'detail' => File::isDirectory("$real/.aiw") ? '.aiw/ exists, kept as is' : '.aiw/ will be created', 'tone' => 'green'],
+            ['title' => 'Memory', 'detail' => File::isDirectory("$real/.aiw") ? '.aiw/ exists, kept as is, hidden from git' : '.aiw/ will be created, hidden from git', 'tone' => 'green'],
         ];
         if ($trust) {
             $detected[] = ['title' => 'Needs trust', 'detail' => implode(', ', $trust), 'tone' => 'amber'];

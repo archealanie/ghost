@@ -115,6 +115,29 @@ class ProjectStatsTest extends WorkflowTestCase
         $this->getJson("/api/projects/{$this->project->id}/stats?request={$request->id}")->assertJsonPath('data.tickets.request.id', $request->id);
     }
 
+    public function test_tickets_follow_the_current_request_even_when_it_has_none(): void
+    {
+        $old = $this->request($this->project, 'new_project', RequestStatus::Completed, [['implement', RunStatus::Succeeded, null]]);
+        $old->forceFill(['state' => ['story' => 0, 'stories' => [['n' => 1, 'title' => 'Import orders', 'file' => null, 'security' => false]]]])->save();
+        $now = $this->request($this->project, 'adjustment', RequestStatus::Running, [['implement', RunStatus::Running, null]]);
+        $this->request($this->project, 'feature', RequestStatus::Waiting, []);
+        $url = "/api/projects/{$this->project->id}/stats";
+
+        // Running: its own (empty) list, not the old request's tickets, which stay one pick away.
+        $this->getJson($url)->assertOk()
+            ->assertJsonPath('data.tickets.request.id', $now->id)
+            ->assertJsonPath('data.tickets.stories', [])
+            ->assertJsonPath('data.tickets.choices.0.id', $now->id)
+            ->assertJsonPath('data.tickets.choices.0.tickets', false)
+            ->assertJsonPath('data.tickets.choices.1.id', $old->id)
+            ->assertJsonPath('data.tickets.choices.1.tickets', true);
+        $this->getJson("$url?request={$old->id}")->assertJsonPath('data.tickets.stories.0.title', 'Import orders');
+
+        // Still the same after it finishes.
+        $now->forceFill(['status' => RequestStatus::Completed])->save();
+        $this->getJson($url)->assertJsonPath('data.tickets.request.id', $now->id);
+    }
+
     public function test_a_story_ghost_paused_shows_as_paused_with_the_reason(): void
     {
         $request = $this->request($this->project, 'new_project', RequestStatus::Paused, [['implement', RunStatus::Succeeded, null], ['review', RunStatus::Succeeded, 'changes']]);

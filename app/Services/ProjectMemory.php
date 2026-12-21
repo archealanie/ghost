@@ -45,6 +45,40 @@ class ProjectMemory
         }
 
         $this->writePointers($project);
+        $this->hideFromGit($project);
+    }
+
+    /**
+     * Keep .aiw/ out of the project's git status and commits, through .git/info/exclude: local to this
+     * clone, so the project's own .gitignore is not touched. Runs when a project is onboarded and when
+     * a run starts (you may have created the repo later). Files already committed stay tracked until
+     * you run `git rm -r --cached .aiw`.
+     *
+     * A line about .aiw/ that is already there is left alone, also when it is commented out: that is
+     * how you choose to commit the memory.
+     */
+    public function hideFromGit(Project $project): void
+    {
+        $git = rtrim($project->path, '/').'/.git';
+        if (! File::isDirectory($git) || ! File::isDirectory($project->memoryPath())) {
+            return;
+        }
+
+        // Gemini CLI refuses to open git-ignored files; this makes .aiw/ readable for it again
+        // (resources/gemini/system-defaults.json tells it to load this file).
+        $gemini = $project->memoryPath('.geminiignore');
+        if (! File::exists($gemini)) {
+            File::put($gemini, "# Written by Ghost: lets Gemini CLI read this folder although git ignores it.\n!/.aiw/\n");
+        }
+
+        $file = "$git/info/exclude";
+        $current = File::exists($file) ? File::get($file) : '';
+        if (preg_match('#^[ \t]*\#?[ \t]*/?\.aiw/?[ \t]*\r?$#m', $current)) {
+            return;
+        }
+        File::ensureDirectoryExists(dirname($file));
+        File::put($file, rtrim($current).($current !== '' ? "\n\n" : '')
+            ."# Ghost keeps its project memory out of git. To commit it, put a # in front of the next line.\n/.aiw/\n");
     }
 
     /**
@@ -209,7 +243,24 @@ class ProjectMemory
 
     public function recordRun(WorkRequest $request, string $summary): string
     {
-        return $this->writeRunFile($request, 'summary.md', $request->title, "- Type: {$request->type->label()}\n- Status: {$request->status->value}\n- Branch: ".($request->start_branch ?: 'none')." (Ghost made no commits)\n- Finished: ".now(config('ghost.timezone'))->format('Y-m-d H:i:s P')."\n\n## Request\n{$request->body}\n\n## Summary\n$summary");
+        return $this->writeRunFile($request, 'summary.md', $request->title, "- Type: {$request->type->label()}\n- Status: {$request->status->value}\n- Branch: ".($request->start_branch ?: 'none')." (Ghost made no commits)\n- Finished: ".now(config('ghost.timezone'))->format('Y-m-d H:i:s P')."\n\n".$this->tokenReport($request)."## Request\n{$request->body}\n\n## Summary\n$summary");
+    }
+
+    /** Tokens per agent run and in total. Input includes the cached re-reads, which are also listed on their own. */
+    private function tokenReport(WorkRequest $request): string
+    {
+        $runs = $request->runs()->orderBy('id')->get(['id', 'step', 'story', 'engine', 'model', 'status', 'tokens_in', 'tokens_cached', 'tokens_out']);
+        if ($runs->isEmpty()) {
+            return '';
+        }
+
+        $rows = $runs->map(fn ($r) => "| #{$r->id} | {$r->step} | ".($r->story ?: '-')." | {$r->engine}".($r->model ? " ({$r->model})" : '')." | {$r->status->value} | "
+            .number_format((int) $r->tokens_in).' | '.number_format((int) $r->tokens_cached).' | '.number_format((int) $r->tokens_out).' |');
+
+        return "## Tokens\nInput includes cached tokens.\n\n"
+            ."| Run | Step | Story | Engine | Status | Input | Cached | Output |\n| --- | --- | --- | --- | --- | ---: | ---: | ---: |\n"
+            .$rows->implode("\n")
+            ."\n| **Total** | | | | | **".number_format((int) $runs->sum('tokens_in')).'** | **'.number_format((int) $runs->sum('tokens_cached')).'** | **'.number_format((int) $runs->sum('tokens_out'))."** |\n\n";
     }
 
     /**

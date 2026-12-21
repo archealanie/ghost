@@ -94,7 +94,7 @@ final class WorkflowDefinition
         return [$start, $end];
     }
 
-    /** Step list for the Workflow screen. */
+    /** Step list for the Live activity screen. */
     public function toArray(): array
     {
         return [

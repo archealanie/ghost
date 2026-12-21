@@ -12,17 +12,19 @@ use App\Http\Resources\WorkRequestResource;
 use App\Models\Agent;
 use App\Models\Project;
 use App\Models\WorkRequest;
-use App\Services\ContinueIntent;
 use App\Services\Broadcaster;
+use App\Services\ContinueIntent;
 use App\Services\GitService;
 use App\Services\PhasePresets;
 use App\Services\RequestClassifier;
+use App\Services\StoryPlanner;
 use App\Workflows\WorkflowDefinition;
 use App\Workflows\WorkflowRunner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -76,8 +78,8 @@ class WorkRequestController extends Controller
 
         $type = $this->type($request->validated('type'), $project, $body, $classifier);
         $definition = WorkflowDefinition::load($type->workflow(), $project->path);
-        // A question is one answer step: your run options (presets, ticked phases) are for building.
-        $phases = $type === RequestType::Question ? null : $this->phases($request->validated('phases'), $request->validated('phase_preset'), $definition);
+        // A question or a local setup is one step: your run options (presets, ticked phases) are for building.
+        $phases = $type->singleStep() ? null : $this->phases($request->validated('phases'), $request->validated('phase_preset'), $definition);
         // Only reachable with queue=true (the form request refuses a busy project otherwise).
         $waiting = $project->workRequests()->whereIn('status', RequestStatus::activeValues())->exists();
 
@@ -115,7 +117,10 @@ class WorkRequestController extends Controller
         return (new WorkRequestResource($workRequest->fresh()))->response()->setStatusCode(201);
     }
 
-    /** New request screen: which workflow, steps, and engine/tier per step, before you start. */
+    /**
+     * Which workflow, steps, and engine/tier per step a request would use, before you start. Without a
+     * project (Tuning) it is Ghost's own flow: an empty Project is injected, so no project overrides apply.
+     */
     public function preview(Request $request, Project $project, RequestClassifier $classifier, Router $router): JsonResponse
     {
         $data = $request->validate([
@@ -125,7 +130,10 @@ class WorkRequestController extends Controller
             'agents' => ['nullable', 'array'],
             'phases' => ['nullable', 'array'],
             'phases.*' => ['string'],
+            'developers' => ['nullable', 'array'],
+            'developers.*' => ['string', Rule::in(StoryPlanner::DEVELOPERS)],
         ]);
+        $project->path ??= '';
         $type = $this->type($data['type'] ?? 'auto', $project, (string) ($data['body'] ?? ''), $classifier);
         $definition = WorkflowDefinition::load($type->workflow(), $project->path);
 
@@ -140,8 +148,9 @@ class WorkRequestController extends Controller
             $selected = null; // remembered steps that do not exist in this workflow
         }
 
-        $steps = collect($definition->steps)->map(function (array $step) use ($router, $draft, $agents, $selected) {
-            $agent = $agents[$step['agent'] === 'developer' ? 'backend' : $step['agent']] ?? null;
+        $developer = StoryPlanner::onlyDeveloper($data['developers'] ?? null) ?? 'backend';
+        $steps = collect($definition->steps)->map(function (array $step) use ($router, $draft, $agents, $selected, $developer, $type) {
+            $agent = $agents[$step['agent'] === 'developer' ? $developer : $step['agent']] ?? null;
             try {
                 $route = $agent ? $router->resolve($draft, $step, $agent) : null;
             } catch (Throwable) {
@@ -158,7 +167,7 @@ class WorkRequestController extends Controller
                 'tier' => $route?->tier,
                 'model' => $route?->model,
                 'mode' => $step['mode'] ?? 'read',
-                'selected' => $selected === null || in_array($step['id'], $selected, true),
+                'selected' => $selected === null || in_array($step['id'], $selected, true) || WorkRequest::scaffoldsAnyway($type, $step['id'], $selected),
             ];
         });
 
@@ -263,15 +272,15 @@ class WorkRequestController extends Controller
         return count($ordered) === count($definition->steps) ? null : $ordered;
     }
 
-    /** Run rules a preset carries (Quick fix: QA also checks the diff). Only when you picked it. */
+    /** Run rules a preset carries (Quick fix: QA also checks the diff; a saved option: who builds). Only when you picked it. */
     private function presetRules(RequestType $type, ?array $phases, ?string $preset): array
     {
-        if ($type === RequestType::Question || $phases !== null || ! $preset || $preset === 'custom') {
+        if ($type->singleStep() || $phases !== null || ! $preset || $preset === 'custom') {
             return [];
         }
         $option = app(PhasePresets::class)->get($preset) ?? [];
 
-        return array_filter(['quick' => ($option['quick'] ?? false) ?: null], fn ($v) => $v !== null);
+        return array_filter(['quick' => ($option['quick'] ?? false) ?: null, 'developers' => $option['developers'] ?? null], fn ($v) => $v !== null);
     }
 
     private function type(?string $type, Project $project, string $body, RequestClassifier $classifier): RequestType

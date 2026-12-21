@@ -56,6 +56,8 @@ class GitHandsOffTest extends WorkflowTestCase
         $this->assertStringContainsString('app/Bar.php', $review->prompt);
         $this->assertStringContainsString('Never run git commands that change history or branches', WorkRequest::find($id)->runs()->where('step', 'implement')->first()->prompt);
         $this->assertStringContainsString('Ghost made no commits', File::get($this->dir."/.aiw/runs/$id/summary.md"));
+        // A repo created after onboarding gets .aiw/ hidden when a run starts.
+        $this->assertStringContainsString("\n/.aiw/\n", File::get($this->dir.'/.git/info/exclude'));
     }
 
     public function test_an_agent_that_moves_head_pauses_the_run_with_a_red_guard_event_and_nothing_is_reverted(): void

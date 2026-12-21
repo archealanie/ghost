@@ -5,7 +5,7 @@ namespace App\Console\Commands;
 use App\Services\EngineAuth;
 use Illuminate\Console\Command;
 
-/** Internal: drives one dashboard sign-in. Started by EngineAuthJob in the engine-auth container. */
+/** Internal: drives one dashboard sign-in. Started by EngineAuthJob in the worker's engine-auth process. */
 class EngineLogin extends Command
 {
     protected $signature = 'ghost:engine-login {engine} {session}';

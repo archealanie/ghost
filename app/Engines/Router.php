@@ -11,7 +11,8 @@ use Throwable;
 /**
  * Picks engine + tier for one step. First match wins:
  * your override → story front matter → project policy (.aiw/config.yaml) → auto.
- * Auto uses the agent's tier, bumped one level for COMPLEXITY: high or a failed attempt.
+ * Auto uses the agent's tier, bumped one level for COMPLEXITY: high or a failed attempt. QA's test step is
+ * never bumped: deep QA runs cost several times more, and review already covers the hard cases.
  * A model id you pin on the agent wins over the tier's model, but only on the agent's own engine.
  * Reviewers run on another vendor than the author when one can run; otherwise (all others out of
  * quota, disabled, or the engine was set by you) on the author's vendor rather than failing.
@@ -63,6 +64,7 @@ class Router
         }
         $bump = match (true) {
             ! $auto => null,
+            $agent->key === 'qa' && $mode === 'tests' => null,
             $request->stateValue('complexity') === 'high' => 'complexity high',
             $attempt > 0 => 'retry',
             // The reviewer works on standard and goes deep only where it pays off.

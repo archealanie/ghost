@@ -47,5 +47,8 @@ class SettingsTest extends WorkflowTestCase
         $this->patchJson('/api/settings', ['gates' => ['deploy' => true]])->assertUnprocessable();
         $this->patchJson('/api/settings', ['agent_timeout' => 5])->assertUnprocessable();
         $this->patchJson('/api/settings', ['timezone' => 'Mars/Olympus'])->assertUnprocessable();
+        $this->patchJson('/api/settings', ['commit_name' => 'Ana <ana@example.com>'])->assertUnprocessable();
+        $this->patchJson('/api/settings', ['commit_name' => "Ana\nCruz"])->assertUnprocessable();
+        $this->patchJson('/api/settings', ['commit_email' => 'not-an-email'])->assertUnprocessable();
     }
 }

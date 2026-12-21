@@ -40,7 +40,8 @@ body { margin: 0; }
 .tl:last-child::before { display: none; }
 .spin { animation: aiwspin 18s linear infinite; }
 @keyframes aiwspin { to { transform: rotate(360deg); } }
-.orgwrap { container-type: inline-size; }
+/* A low window gets a lower diagram, so the live activity below it stays in view. */
+.orgwrap { container-type: inline-size; --stage-h: clamp(360px, 38vh, 430px); }
 
 /* Organization status strip: a spinner and a sliding bar while Ghost is working. */
 /* Clockwise loader: the coloured arc (top + right) leads, so the direction reads at a glance. */

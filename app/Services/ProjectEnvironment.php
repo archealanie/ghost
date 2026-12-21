@@ -381,6 +381,14 @@ class ProjectEnvironment
         return $project->path;
     }
 
+    /** @return list<string> the services in the project's compose file (each is a container) */
+    public function services(Project $project): array
+    {
+        $compose = $this->composeFile($project);
+
+        return $compose ? array_map('strval', array_keys((array) ($this->yaml($project->path.'/'.$compose)['services'] ?? []))) : [];
+    }
+
     private function composeFile(Project $project): ?string
     {
         foreach (self::COMPOSE_FILES as $file) {

@@ -17,11 +17,11 @@ use Throwable;
 /**
  * Signs the agent CLIs in from the dashboard.
  *
- * It runs the CLI's own login command in the engine-auth container and relays what the CLI prints
+ * It runs the CLI's own login command in the worker's engine-auth process and relays what the CLI prints
  * (a sign-in link, a device code) and, for Claude, the code you paste back. It never reads, copies
  * or stores the CLI's tokens: those stay in the CLI's own login volume.
  *
- * State lives in the cache so the app container (API) and the engine-auth container (CLIs) share it.
+ * State lives in the cache so the app container (API) and the worker's engine-auth process (CLIs) share it.
  */
 class EngineAuth
 {
@@ -75,14 +75,14 @@ class EngineAuth
         return Cache::get(self::STATUS_KEY)['engines'][$key] ?? null;
     }
 
-    /** Asks the engine-auth container to check every CLI's sign-in. */
+    /** Asks the worker's engine-auth process to check every CLI's sign-in. */
     public function requestRefresh(): void
     {
         Cache::put(self::STATUS_KEY.':refreshing', true, now()->addMinutes(2));
         EngineAuthJob::dispatch('status');
     }
 
-    /** Runs each CLI's status command. Runs in the engine-auth container. */
+    /** Runs each CLI's status command. Runs in the worker's engine-auth process. */
     public function refresh(): array
     {
         $engines = Cache::get(self::STATUS_KEY, [])['engines'] ?? [];
@@ -115,12 +115,12 @@ class EngineAuth
         if (now()->greaterThan($s['expires_at'])) {
             $s['status'] = 'expired';
         } elseif (! empty($s['heartbeat']) && ! Cache::has($this->aliveKey($key, $s['id']))) {
-            // The sign-in process is gone (e.g. the engine-auth container restarted): say so instead of waiting forever.
+            // The sign-in process is gone (e.g. the worker's engine-auth process restarted): say so instead of waiting forever.
             $s = $this->update($key, $s['id'], ['status' => 'failed', 'url' => null, 'user_code' => null,
                 'error' => 'The sign-in process stopped before it finished (Ghost restarted?). Start again.']);
         } elseif ($s['status'] === 'starting' && empty($s['heartbeat']) && now()->diffInSeconds($s['started_at'], true) > 60) {
             $s = $this->update($key, $s['id'], ['status' => 'failed',
-                'error' => 'The sign-in did not start. Check that the engine-auth container is running.']);
+                'error' => 'The sign-in did not start. Check that the worker container is running (its engine-auth process handles sign-ins).']);
         }
 
         return $s;
@@ -178,7 +178,7 @@ class EngineAuth
         EngineAuthJob::dispatch('logout', $key);
     }
 
-    /** Runs in the engine-auth container. */
+    /** Runs in the worker's engine-auth process. */
     public function logout(string $key): void
     {
         Process::timeout(30)->run($this->cli($key)->logoutCommand());
@@ -188,7 +188,7 @@ class EngineAuth
 
     /**
      * Drives one CLI login process until it ends, is cancelled, replaced or times out.
-     * Runs detached in the engine-auth container (`php artisan ghost:engine-login`).
+     * Runs detached in the worker's engine-auth process (`php artisan ghost:engine-login`).
      */
     public function runSession(string $key, string $id): void
     {

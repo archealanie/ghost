@@ -133,7 +133,11 @@ function setView(v) {
     router.replace({ query: { ...route.query, view: v === 'list' ? undefined : v } });
 }
 const storyN = computed(() => Number(route.query.story) || null);
-const storyTo = (n) => ({ query: { ...route.query, story: n } });
+// Keeps the request in the link: a new request must not swap the story you are reading.
+const storyTo = (n) => ({ query: { ...route.query, request: tickets.value.request?.id, story: n } });
+// Only these types split into tickets, in their planning step.
+const splits = computed(() => ['new_project', 'feature'].includes(tickets.value.request?.type) && ['queued', 'running', 'needs_approval', 'paused'].includes(tickets.value.request?.status));
+const lastWithTickets = computed(() => tickets.value.choices.find((c) => c.tickets && c.id !== tickets.value.request?.id) ?? null);
 const backTo = computed(() => {
     const { story, ...rest } = route.query;
     return { query: rest, hash: '#tickets' };
@@ -240,7 +244,7 @@ const liveStep = computed(() => {
     return step ? (STEP_NAMES[step] ?? STEP_LABELS[step] ?? step) : null;
 });
 
-// ---------- the tickets' request: stages, counted as on the Workflow page ----------
+// ---------- the tickets' request: stages, counted as on the Live activity page ----------
 const runReq = ref(null);
 const workflowDefs = ref(null);
 async function loadRun() {
@@ -335,9 +339,8 @@ const rangeText = computed(() => (days.value ? `last ${days.value} days` : 'all 
     <main class="pdash" style="flex: 999 1 560px; min-width: 0; padding: 28px 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
         <PageHeader :title="data?.project?.name ?? 'Project dashboard'" :sub="data?.project?.path ?? ''"  no-back>
             <template #actions>
-                <button class="btn" type="button" @click="go('/workflow')">Open workflow</button>
+                <button class="btn" type="button" @click="go('/activity')">Live activity</button>
                 <button class="btn" type="button" @click="go('/memory')">Memory</button>
-                <button class="btn" type="button" @click="go('/tuning')">Tuning</button>
                 <button class="btn btn-p" type="button" @click="go('/')">New request</button>
                 <button class="btn btn-remove" type="button" :aria-expanded="removing" @click="removing = !removing; removeError = ''">Remove project</button>
             </template>
@@ -454,11 +457,11 @@ const rangeText = computed(() => (days.value ? `last ${days.value} days` : 'all 
                             <span v-if="live.status === 'running'" class="spin" aria-hidden="true" /><span v-else class="dot" :style="{ background: STATUS[live.status][1] }" />{{ STATUS[live.status][0] }}
                         </span>
                         <span style="font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1">#{{ live.id }} · {{ live.title }}</span>
-                        <button class="btn" type="button" @click="go('/workflow')">Open</button>
+                        <button class="btn" type="button" @click="go('/activity')">Open</button>
                     </div>
                     <div style="font-size: 13px; color: var(--muted)">
                         {{ live.type_label ?? typeLabel(live.type) }}<template v-if="liveStep"> · {{ liveStep }}</template><template v-if="liveRun"> · {{ liveRun.agent_name ?? 'agent' }} on {{ ENGINE_LABELS[liveRun.engine] ?? liveRun.engine }}<template v-if="liveRun.model"> {{ liveRun.model }}</template></template>
-                        <template v-if="!live.stories?.length && tickets.request && tickets.request.id !== live.id"> · works without stories, so the tickets below are from #{{ tickets.request.id }}</template>
+                        <template v-if="tickets.request && tickets.request.id !== live.id"> · you picked the tickets of #{{ tickets.request.id }} below</template>
                     </div>
                     <p v-if="live.status === 'paused' && live.hold?.text" class="hold" style="margin: 0">{{ live.hold.text }}</p>
                 </section>
@@ -478,7 +481,7 @@ const rangeText = computed(() => (days.value ? `last ${days.value} days` : 'all 
                         <div style="min-width: 0">
                             <h2 id="tickets-h" class="h2">Tickets</h2>
                             <div v-if="tickets.request" style="font-size: 12px; color: var(--muted); margin-top: 2px">
-                                Stories of request #{{ tickets.request.id }} · {{ (STATUS[tickets.request.status] ?? [tickets.request.status])[0] }}<template v-if="tickets.counts?.bugs"> · {{ tickets.counts.bugs }} bug{{ tickets.counts.bugs === 1 ? '' : 's' }} found</template>
+                                {{ tickets.stories.length ? 'Stories of request' : 'Request' }} #{{ tickets.request.id }} · {{ (STATUS[tickets.request.status] ?? [tickets.request.status])[0] }}<template v-if="tickets.counts?.bugs"> · {{ tickets.counts.bugs }} bug{{ tickets.counts.bugs === 1 ? '' : 's' }} found</template>
                             </div>
                             <div v-else style="font-size: 12px; color: var(--muted); margin-top: 2px">No request with stories yet. New project and Feature requests split their work into stories.</div>
                         </div>
@@ -486,13 +489,24 @@ const rangeText = computed(() => (days.value ? `last ${days.value} days` : 'all 
                             <template v-if="tickets.choices.length">
                                 <label for="ticket-req" class="lbl">Request</label>
                                 <select id="ticket-req" class="sel" :value="tickets.request?.id ?? ''" @change="pickRequest">
-                                    <option v-for="c in tickets.choices" :key="c.id" :value="c.id">#{{ c.id }} · {{ c.title.length > 48 ? `${c.title.slice(0, 48)}…` : c.title }}</option>
+                                    <option v-for="c in tickets.choices" :key="c.id" :value="c.id">#{{ c.id }} · {{ c.title.length > 48 ? `${c.title.slice(0, 48)}…` : c.title }}{{ c.tickets ? '' : ' (no tickets)' }}</option>
                                 </select>
                             </template>
                             <div v-if="tickets.stories.length" role="group" aria-label="Ticket view" class="seg">
                                 <button type="button" :aria-pressed="view === 'list'" :class="{ on: view === 'list' }" @click="setView('list')">List</button>
                                 <button type="button" :aria-pressed="view === 'board'" :class="{ on: view === 'board' }" @click="setView('board')">Board</button>
                             </div>
+                        </div>
+                    </div>
+
+                    <div v-if="tickets.request && !tickets.stories.length" style="margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-radius: 10px; background: var(--panel2)">
+                        <div style="min-width: 0; flex: 1 1 320px">
+                            <div style="font-weight: 600">Request #{{ tickets.request.id }} has no tickets{{ splits ? ' yet' : '' }}</div>
+                            <div style="font-size: 13px; color: var(--muted); margin-top: 2px">Ghost makes tickets only when a New project or Feature request runs its planning step. Follow this request in Live activity.</div>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                            <button class="btn" type="button" @click="go(`/activity?request=${tickets.request.id}`)">Live activity</button>
+                            <RouterLink v-if="lastWithTickets" class="btn" :to="{ query: { ...route.query, request: lastWithTickets.id }, hash: '#tickets' }">Show tickets of #{{ lastWithTickets.id }}</RouterLink>
                         </div>
                     </div>
 

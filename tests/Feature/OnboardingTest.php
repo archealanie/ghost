@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 class OnboardingTest extends TestCase
@@ -59,6 +60,49 @@ class OnboardingTest extends TestCase
         $claude = File::get($this->root.'/shop/CLAUDE.md');
         $this->assertStringStartsWith('# My rules', $claude);
         $this->assertSame(1, substr_count($claude, 'ghost:begin'));
+    }
+
+    public function test_aiw_is_hidden_from_git_without_touching_gitignore(): void
+    {
+        $shop = $this->root.'/shop';
+        $this->git($shop, 'init', '-q');
+        File::put("$shop/.gitignore", "vendor/\n");
+        File::put("$shop/.git/info/exclude", "# mine\nnotes.txt\n");
+
+        $this->postJson('/api/projects', ['path' => $shop, 'index' => false])->assertCreated();
+        $this->postJson('/api/projects', ['path' => $shop, 'index' => false])->assertCreated();
+
+        $this->assertStringNotContainsString('.aiw', $this->git($shop, 'status', '--short', '--untracked-files=all'));
+        $this->assertSame("vendor/\n", File::get("$shop/.gitignore"));
+        $exclude = File::get("$shop/.git/info/exclude");
+        $this->assertStringStartsWith("# mine\nnotes.txt\n", $exclude);
+        $this->assertSame(1, substr_count($exclude, "\n/.aiw/\n"));
+        $this->assertStringContainsString('!/.aiw/', File::get("$shop/.aiw/.geminiignore"));
+    }
+
+    public function test_a_commented_out_exclude_line_keeps_aiw_visible_to_git(): void
+    {
+        $shop = $this->root.'/shop';
+        $this->git($shop, 'init', '-q');
+        File::put("$shop/.git/info/exclude", "# /.aiw/\n");
+
+        $this->postJson('/api/projects', ['path' => $shop, 'index' => false])->assertCreated();
+
+        $this->assertSame("# /.aiw/\n", File::get("$shop/.git/info/exclude"));
+        $this->assertStringContainsString('.aiw/', $this->git($shop, 'status', '--short'));
+    }
+
+    public function test_a_folder_without_a_repo_gets_no_git_files(): void
+    {
+        $this->postJson('/api/projects', ['path' => $this->root.'/shop', 'index' => false])->assertCreated();
+
+        $this->assertDirectoryDoesNotExist($this->root.'/shop/.git');
+        $this->assertFileDoesNotExist($this->root.'/shop/.aiw/.geminiignore');
+    }
+
+    private function git(string $path, string ...$args): string
+    {
+        return (new Process(['git', '-c', 'safe.directory=*', ...$args], $path))->mustRun()->getOutput();
     }
 
     public function test_it_rejects_folders_outside_the_projects_root(): void

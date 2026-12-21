@@ -1,0 +1,24 @@
+name: Local environment
+description: Start the project on your machine. Docker stack, dependencies, migrations and seed data, then a report.
+track: quick
+steps:
+  - id: setup
+    agent: devops
+    mode: infra
+    task: >-
+      Set up this project's local development environment and leave it running, from nothing to an app the user can open.
+      1. Read the README, the compose file, .env.example, the dependency manifests and the .aiw/ memory to learn how the project runs.
+      If it has no Docker setup yet, create one (within the Containers limit when your task has one).
+      2. Create .env from .env.example when it is missing; never overwrite an existing .env. Generate app keys the project needs.
+      3. Build and start the Docker stack (docker compose up -d --build) on host ports Ghost does not use (see Ports).
+      4. Install the dependencies inside the containers as the project expects (e.g. composer install, npm install, a frontend build).
+      5. Wait for the database, then run the migrations and the seeders. Never run migrate:fresh, db:wipe, `down -v` or anything
+      else that deletes existing data unless the request asks for it.
+      6. Check that it works: every container is up (healthy where it has a health check) and the app answers on its URL.
+      7. When a step fails, find the cause in the logs and fix the setup (config, ports, missing extensions, permissions), then try again.
+      Do not change the application's features.
+      Your final message is the report for the user. Use exactly these level-2 headings: "## Result" (one line: ready, or what is not),
+      "## Open the app" (URLs), "## What I did" (short list), "## Services" (table: service, port, status), "## Logins" (seeded
+      accounts, or "None"), "## Commands" (one code block each to start, stop, see logs, run migrations, run the tests) and
+      "## Problems" (what is not fixed and exactly what the user must do, or "None").
+    reads: [request, project-context, architecture, learnings]

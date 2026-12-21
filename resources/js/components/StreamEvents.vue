@@ -2,8 +2,12 @@
 import { computed } from 'vue';
 import { phaseColor } from '../lib/agents';
 import { time } from '../lib/format';
+import { toolTarget } from '../lib/tools';
+import { useDashboardStore } from '../stores/dashboard';
+import MarkdownText from './MarkdownText.vue';
 
 const props = defineProps({ events: { type: Array, required: true } });
+const store = useDashboardStore();
 
 const rows = computed(() =>
     props.events.map((e) => {
@@ -20,6 +24,7 @@ const rows = computed(() =>
             });
             return { ...base, files };
         }
+        if (e.type === 'tool') return { ...base, ...p, target: p.target ?? toolTarget(p.input, store.project?.path) };
         return { ...base, ...p };
     }),
 );
@@ -29,13 +34,16 @@ const rows = computed(() =>
     <div v-for="e in rows" :key="e.id" style="display: flex; gap: 12px; align-items: flex-start">
         <span class="mono" style="font-size: 11px; color: var(--muted); width: 58px; flex: none; padding-top: 3px">{{ e.time }}</span>
         <div style="flex-grow: 1; min-width: 0">
-            <div v-if="e.type === 'message'" style="font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere">
-                <span :style="{ fontWeight: 600, color: e.color }">{{ e.who }}</span> {{ e.text }}
+            <div v-if="e.type === 'message'" style="font-size: 13px; line-height: 1.55">
+                <!-- A short line sits next to the name, a longer answer goes below it. -->
+                <div v-if="(e.text ?? '').trim().includes('\n')" :style="{ fontWeight: 600, color: e.color, marginBottom: '4px' }">{{ e.who }}</div>
+                <span v-else :style="{ fontWeight: 600, color: e.color, float: 'left', marginRight: '6px' }">{{ e.who }}</span>
+                <MarkdownText :text="e.text" />
             </div>
 
             <div v-else-if="e.type === 'tool'" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px">
                 <span class="chip" style="color: var(--accent); font-weight: 600; font-size: 11px; padding: 0 7px">{{ e.name }}</span>
-                <span class="mono" style="overflow-wrap: anywhere">{{ e.target ?? e.input }}</span>
+                <span class="mono" :title="e.input" style="overflow-wrap: anywhere">{{ e.target }}</span>
                 <span v-if="e.result" style="color: var(--muted)">{{ e.result }}</span>
             </div>
 

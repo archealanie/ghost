@@ -35,7 +35,7 @@ steps:
     mode: infra
     task: >-
       Scaffold the project per architecture.md: Laravel, Vue + Vite + Pinia + Router, Tailwind, Docker Compose
-      with PHP, Nginx, MySQL and Redis, .env.example and a CI workflow. Make the test suite runnable.
+      with one app container (Nginx and PHP-FPM, plus queue workers and the scheduler when needed, under supervisord), MySQL and Redis, .env.example and a CI workflow. Make the test suite runnable.
       Publish the database port on the host (through a .env variable) so Ghost can reach it.
       Secure defaults: .env and secrets in .gitignore, debug off outside local, CSRF protection and security headers on.
       Only what the stories need: no extra services or packages.

@@ -56,6 +56,32 @@ class HandoffTest extends WorkflowTestCase
         $this->assertStringContainsString('M app/Foo.php', $this->realGit(['status', '--short']));
     }
 
+    public function test_the_commit_command_uses_the_name_from_settings(): void
+    {
+        $this->patchJson('/api/settings', ['commit_name' => "Ana O'Neil", 'commit_email' => 'ana@example.com'])
+            ->assertOk()
+            ->assertJsonPath('data.values.commit_name', "Ana O'Neil");
+
+        $this->initRepo();
+        $this->fakeAgents(realGit: true, sideEffect: function (string $step) {
+            if ($step === 'implement') {
+                File::put($this->dir.'/app/Foo.php', "<?php\n\$label = 'Bar';\n");
+            }
+        });
+        $id = $this->postJson("/api/projects/{$this->project->id}/requests", ['body' => 'Rename the Foo label to Bar', 'type' => 'adjustment'])->json('data.id');
+        $this->approve('plan');
+
+        // Run the suggested commands as you would: the commit carries that name as author and committer.
+        preg_match('/## Commands.*?```\n(.*?)\n```/s', File::get($this->dir."/.aiw/runs/$id/handoff.md"), $m);
+        exec('cd '.escapeshellarg($this->dir).' && ('.$m[1].') 2>&1', $out, $code);
+        $this->assertSame(0, $code, implode("\n", $out));
+        $this->assertSame("Ana O'Neil <ana@example.com> | Ana O'Neil <ana@example.com>", $this->realGit(['log', '-1', '--format=%an <%ae> | %cn <%ce>']));
+
+        // Empty brings your own git config back.
+        $this->patchJson('/api/settings', ['commit_name' => '', 'commit_email' => ''])->assertOk()->assertJsonPath('data.values.commit_name', '');
+        $this->assertSame('', config('ghost.commit_name'));
+    }
+
     public function test_no_git_suggestions_when_you_will_not_commit(): void
     {
         $this->fakeAgents();

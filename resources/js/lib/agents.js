@@ -25,6 +25,7 @@ export const STEP_TASKS = {
     spec: 'Write the tech spec',
     architecture: 'Design the architecture',
     scaffold: 'Scaffold the project',
+    setup: 'Set up the local environment',
     reproduce: 'Reproduce the bug',
     implement: 'Implement the story',
     review: 'Review the diff',
@@ -38,14 +39,14 @@ export const STEP_TASKS = {
 
 /** Which agent works each workflow step (developer = backend or frontend). */
 export const STEP_AGENTS = {
-    plan: ['pm'], spec: ['pm'], prd: ['ba'], brief: ['ba'], architecture: ['architect'], scaffold: ['devops'],
+    plan: ['pm'], spec: ['pm'], prd: ['ba'], brief: ['ba'], architecture: ['architect'], scaffold: ['devops'], setup: ['devops'],
     implement: ['backend', 'frontend'], reproduce: ['qa'], review: ['reviewer'], test: ['qa'], verify: ['qa'],
     security: ['security'], docs: ['writer'], index: ['architect'],
 };
 
 export const STEP_LABELS = {
-    plan: 'Plan', prd: 'PRD', brief: 'Brief', spec: 'Spec', architecture: 'Architecture', scaffold: 'Scaffold', reproduce: 'Reproduce',
-    implement: 'Implement', review: 'Review', test: 'Test', verify: 'Verify', security: 'Security', docs: 'Docs', index: 'Index',
+    plan: 'Plan', prd: 'PRD', brief: 'Brief', spec: 'Spec', architecture: 'Architecture', scaffold: 'Scaffold', setup: 'Local setup', reproduce: 'Reproduce',
+    implement: 'Implement', diagnose: 'Diagnose', refine: 'Requirement fix', review: 'Review', test: 'Test', verify: 'Verify', security: 'Security', docs: 'Docs', index: 'Index',
     handoff: 'Git suggestions',
     answer: 'Answer',
 };
@@ -59,6 +60,7 @@ export const TYPES = {
     adjustment: { name: 'Adjustment', desc: 'Small change to behaviour, copy or UI.' },
     bugfix: { name: 'Bugfix', desc: 'Reproduce, fix, verify. Failing test first.' },
     question: { name: 'Question', desc: 'One read-only answer. No code changes, no checks.' },
+    setup: { name: 'Local environment', desc: 'DevOps starts the project: Docker, dependencies, migrations, seed data. Ends with a report.' },
 };
 
 export const TIER_LABELS = { deep: 'Deep', standard: 'Standard', fast: 'Fast' };

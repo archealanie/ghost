@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { KIND_COLORS } from '../lib/agents';
 import { time } from '../lib/format';
+import MarkdownText from './MarkdownText.vue';
 
 const props = defineProps({
     handoffs: { type: Array, required: true },
@@ -28,7 +29,7 @@ const feed = computed(() =>
                 <span class="mono" style="font-size: 11px; color: var(--muted)">{{ time(f.at) }}</span>
             </div>
             <div style="font-size: 13px; color: var(--muted); overflow-wrap: anywhere">{{ f.text }}</div>
-            <div v-if="f.detail" style="margin-top: 6px; padding: 10px 12px; border-radius: 8px; background: var(--panel2); font-size: 13px; line-height: 1.55; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto">{{ f.detail }}</div>
+            <div v-if="f.detail" style="margin-top: 6px; padding: 10px 12px; border-radius: 8px; background: var(--panel2); color: var(--text); max-height: 320px; overflow: auto; scrollbar-width: thin"><MarkdownText :text="f.detail" /></div>
             <span v-if="f.engine" class="chip" style="font-size: 11px; margin-top: 4px; padding: 0 7px">{{ f.engine }}</span>
         </div>
     </div>

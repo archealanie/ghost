@@ -110,7 +110,7 @@ async function submit(kind) {
                 <div>
                     <div class="lbl" :style="{ color: gate ? 'var(--amber)' : 'var(--muted)' }">{{ gate ? 'Gate · environment' : `Project · ${project?.name ?? store.project?.name ?? ''}` }}</div>
                     <h2 style="margin: 2px 0 0; font-size: 16px">{{ gate ? 'Set up Docker and the database' : 'Docker and database' }}</h2>
-                    <div style="font-size: 12px; color: var(--muted); margin-top: 4px">Ghost does not run Docker. Start the stack yourself, then connect its database and app so the developers and QA can use them.</div>
+                    <div style="font-size: 12px; color: var(--muted); margin-top: 4px">DevOps starts the stack when Ghost may run Docker; otherwise start it yourself. Then connect its database and app so the developers and QA can use them.</div>
                     <div v-if="saved" style="font-size: 12px; color: var(--green); margin-top: 4px">Connected: {{ saved.driver }}{{ saved.host ? ` on ${saved.host}:${saved.port}` : '' }}{{ saved.app_port ? ` · app on port ${saved.app_port}` : '' }}</div>
                 </div>
                 <button type="button" class="btn" aria-label="Close" style="min-height: 32px" @click="emit('close')">Close</button>

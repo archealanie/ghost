@@ -76,7 +76,17 @@ class WorkRequest extends Model
     /** Null phases = every step of the workflow. */
     public function runsPhase(string $stepId): bool
     {
-        return $this->phases === null || in_array($stepId, $this->phases, true);
+        if ($this->phases === null || in_array($stepId, $this->phases, true)) {
+            return true;
+        }
+
+        return self::scaffoldsAnyway($this->type, $stepId, $this->phases);
+    }
+
+    /** A new project's Docker stack is DevOps' work: scaffold runs whenever the project gets built, picked or not. */
+    public static function scaffoldsAnyway(?RequestType $type, string $stepId, array $phases): bool
+    {
+        return $stepId === 'scaffold' && $type === RequestType::NewProject && in_array('implement', $phases, true);
     }
 
     /** Ref the reviewer and the handoff card diff against: what you typed, else HEAD when the run started. */

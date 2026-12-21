@@ -5,6 +5,7 @@ import PageHeader from '../components/PageHeader.vue';
 import StopButton from '../components/StopButton.vue';
 import HandoffCard from '../components/HandoffCard.vue';
 import ReviewFindingsList from '../components/ReviewFindingsList.vue';
+import RunTokens from '../components/RunTokens.vue';
 import { useDashboardStore } from '../stores/dashboard';
 import { api } from '../lib/api';
 import { ago, duration, tokens } from '../lib/format';
@@ -74,10 +75,14 @@ const view = computed(() => rows.value.map((r) => {
     return { ...r, label, color: `var(${v})`, bg: `color-mix(in srgb, var(${v}) 15%, transparent)` };
 }));
 
-async function openRun(r) {
-    if (r.project_id !== store.projectId) await store.selectProject(r.project_id);
-    router.push('/workflow');
+// Click a run to see its input and output tokens; one open at a time.
+const openId = ref(null);
+function toggle(r) {
+    openId.value = openId.value === r.id ? null : r.id;
 }
+
+// The run page switches to the run's project itself.
+const openRun = (r) => router.push({ path: '/activity', query: { request: r.id } });
 
 watch([projectFilter, statusFilter, typeFilter], () => { page.value = 1; load(); });
 watch(page, load);
@@ -116,7 +121,7 @@ watch(tab, (t) => { if (t === 'requests') load(); });
                 <select id="f-status" v-model="statusFilter"><option value="">Any status</option><option v-for="(s, k) in STATUS" :key="k" :value="k">{{ s[0] }}</option></select>
                 <label class="sr-only" for="f-type">Type</label>
                 <select id="f-type" v-model="typeFilter">
-                    <option value="">Any type</option><option value="new_project">New project</option><option value="feature">Feature</option><option value="adjustment">Adjustment</option><option value="bugfix">Bugfix</option><option value="onboarding">Onboarding</option>
+                    <option value="">Any type</option><option value="new_project">New project</option><option value="feature">Feature</option><option value="adjustment">Adjustment</option><option value="bugfix">Bugfix</option><option value="question">Question</option><option value="setup">Local environment</option><option value="onboarding">Onboarding</option>
                 </select>
                 <span style="flex-grow: 1" />
                 <span style="font-size: 12px; color: var(--muted)">{{ meta?.total ?? 0 }} runs</span>
@@ -132,7 +137,8 @@ watch(tab, (t) => { if (t === 'requests') load(); });
                         </tr>
                     </thead>
                     <tbody>
-                        <tr v-for="r in view" :key="r.id" style="border-top: 1px solid var(--border); cursor: pointer" tabindex="0" @click="openRun(r)" @keydown.enter="openRun(r)">
+                        <template v-for="r in view" :key="r.id">
+                        <tr style="border-top: 1px solid var(--border); cursor: pointer" tabindex="0" :aria-expanded="openId === r.id" title="Show input and output tokens" @click="toggle(r)" @keydown.enter.self="toggle(r)">
                             <td style="padding: 10px 16px; max-width: 360px">
                                 <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ r.title }}</div>
                                 <div style="font-size: 12px; color: var(--muted)">#{{ r.id }} · {{ ago(r.created_at) }}</div>
@@ -151,6 +157,16 @@ watch(tab, (t) => { if (t === 'requests') load(); });
                                 <button v-else-if="r.status === 'completed' && r.type !== 'onboarding'" class="btn" type="button" style="min-height: 30px; padding: 0 10px; font-size: 12px" title="Suggested branch, commit and PR text" @click.stop="openHandoff(r)">Handoff</button>
                             </td>
                         </tr>
+                        <tr v-if="openId === r.id">
+                            <td colspan="10" style="padding: 14px 16px 18px; background: color-mix(in srgb, var(--muted) 7%, transparent)">
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px">
+                                    <div style="font-weight: 600">Tokens for run #{{ r.id }}</div>
+                                    <button class="btn" type="button" style="min-height: 30px; padding: 0 10px; font-size: 12px" @click="openRun(r)">Open run</button>
+                                </div>
+                                <RunTokens :request-id="r.id" />
+                            </td>
+                        </tr>
+                        </template>
                         <tr v-if="!view.length"><td colspan="10" style="padding: 18px 16px; color: var(--muted)">No runs yet.</td></tr>
                     </tbody>
                 </table>

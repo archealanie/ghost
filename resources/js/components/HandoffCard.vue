@@ -1,6 +1,7 @@
 <script setup>
-import { computed, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import CopyButton from './CopyButton.vue';
+import { api } from '../lib/api';
 import { handoffCommands, shq } from '../lib/git';
 import { useDashboardStore } from '../stores/dashboard';
 
@@ -17,7 +18,30 @@ const p = computed(() => props.approval.payload ?? {});
 // You said you will not commit through Ghost's suggestions: no git text, only the changes.
 const git = computed(() => p.value.suggestions !== null);
 const s = reactive({ branch: '', commit: '', pr_title: '', pr_body: '', ...(props.approval.payload?.suggestions ?? {}) });
-const commands = computed(() => handoffCommands({ ...s, paths: p.value.paths ?? null }));
+const commands = computed(() => handoffCommands({ ...s, ...as, paths: p.value.paths ?? null }));
+
+// Who commits: starts with the name and email from Settings; empty = your own git config.
+const as = reactive({ name: '', email: '' });
+const savedAs = ref(null); // null until Settings is loaded
+const asError = ref('');
+const asChanged = computed(() => savedAs.value !== null && (as.name.trim() !== savedAs.value.name || as.email.trim() !== savedAs.value.email));
+const takeAs = ({ values }) => {
+    savedAs.value = { name: values.commit_name ?? '', email: values.commit_email ?? '' };
+    Object.assign(as, savedAs.value);
+};
+onMounted(async () => {
+    if (!git.value) return;
+    const settings = await api.get('/settings').catch(() => null);
+    if (settings && !as.name && !as.email) takeAs(settings);
+});
+async function keepAs() {
+    asError.value = '';
+    try {
+        takeAs(await api.patch('/settings', { commit_name: as.name.trim() || null, commit_email: as.email.trim() || null }));
+    } catch (e) {
+        asError.value = e.message;
+    }
+}
 const prCommand = computed(() => `gh pr create --title ${shq(s.pr_title)} --body ${shq(s.pr_body)}`);
 
 const store = useDashboardStore();
@@ -104,6 +128,15 @@ async function submit(approved) {
                     <div style="display: flex; flex-direction: column; gap: 6px">
                         <div style="display: flex; justify-content: space-between; align-items: center"><label for="h-body" class="lbl">PR body</label><CopyButton :text="s.pr_body" /></div>
                         <textarea id="h-body" v-model="s.pr_body" rows="4" style="resize: vertical; font-size: 13px" />
+                    </div>
+                    <div style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px">
+                        <div class="lbl">Commit as</div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                            <input v-model="as.name" aria-label="Name of who commits" maxlength="100" placeholder="Name (empty: from your git config)" style="flex: 1 1 220px; min-width: 0" />
+                            <input v-model="as.email" aria-label="Email of who commits" type="email" maxlength="190" placeholder="Email (empty: from your git config)" style="flex: 1 1 220px; min-width: 0" />
+                            <button v-if="asChanged" type="button" class="btn" title="Use this name and email in every project from now on" @click="keepAs">Save as default</button>
+                        </div>
+                        <p v-if="asError" role="alert" style="margin: 0; font-size: 12px; color: var(--red)">{{ asError }}</p>
                     </div>
                 </section>
 

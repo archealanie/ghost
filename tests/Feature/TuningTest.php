@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Enums\RequestStatus;
 use App\Models\WorkRequest;
+use App\Workflows\WorkflowDefinition;
 use Tests\Support\WorkflowTestCase;
 
 /** The project's tuning (approval stops, token budget) applies to every new request, chat ones included. */
@@ -40,5 +42,43 @@ class TuningTest extends WorkflowTestCase
     {
         $this->patchJson("/api/projects/{$this->project->id}", ['run_defaults' => ['gates' => ['deploy' => true]]])->assertUnprocessable();
         $this->patchJson("/api/projects/{$this->project->id}", ['run_defaults' => ['budget_tokens' => 5]])->assertUnprocessable();
+    }
+
+    public function test_a_run_option_can_give_every_story_to_one_developer(): void
+    {
+        $this->fakeAgents(['brief' => ["# Brief\n## Story 1: Add export button\nGiven... Security: no\n## Story 2: Export API\nGiven... Security: no\nCOMPLEXITY: low"]]);
+        $this->project->update(['run_defaults' => ['gates' => ['plan' => false, 'architecture' => false]]]);
+        $option = ['label' => 'Build', 'steps' => ['brief', 'implement']];
+        $saved = collect($this->postJson('/api/phase-presets', $option)->assertCreated()->json('data'))->firstWhere('saved', true);
+        $this->assertNull($saved['developers'], 'both developers, as before');
+
+        $builders = function () use ($saved) {
+            WorkRequest::query()->update(['status' => RequestStatus::Completed]);
+            $id = $this->postJson("/api/projects/{$this->project->id}/requests", ['body' => 'Add an export button and API', 'type' => 'feature', 'phase_preset' => $saved['key'], 'suggest_git' => false])->assertCreated()->json('data.id');
+
+            return WorkRequest::find($id)->runs()->where('step', 'implement')->with('agent')->orderBy('id')->get()->pluck('agent.key')->unique()->values()->all();
+        };
+        $url = "/api/phase-presets/{$saved['id']}";
+
+        $this->assertContains('frontend', $builders());
+
+        $this->patchJson($url, ['steps' => $option['steps'], 'developers' => ['backend']])->assertOk()->assertJsonFragment(['developers' => ['backend']]);
+        $this->assertSame(['backend'], $builders());
+
+        // A rename keeps who builds.
+        $this->patchJson($url, ['label' => 'Build it'])->assertOk()->assertJsonFragment(['developers' => ['backend']]);
+
+        $this->patchJson($url, ['steps' => $option['steps'], 'developers' => ['frontend']])->assertOk();
+        $this->assertSame(['frontend'], $builders());
+
+        $this->patchJson($url, ['steps' => $option['steps'], 'developers' => ['qa']])->assertJsonValidationErrors('developers.0');
+        $this->patchJson($url, ['steps' => $option['steps'], 'developers' => []])->assertJsonValidationErrors('developers');
+    }
+
+    public function test_the_flow_of_a_request_type_can_be_shown_without_a_project(): void
+    {
+        $steps = $this->postJson('/api/preview', ['type' => 'feature', 'developers' => ['frontend']])->assertOk()->json('data.steps');
+        $this->assertSame(WorkflowDefinition::load('feature')->stepIds(), array_column($steps, 'id'));
+        $this->assertNotNull(collect($steps)->firstWhere('id', 'implement')['engine']);
     }
 }

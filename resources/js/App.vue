@@ -1,6 +1,8 @@
 <script setup>
 import { onMounted } from 'vue';
 import AppSidebar from './components/AppSidebar.vue';
+import ApprovalPopup from './components/ApprovalPopup.vue';
+import LiveFullscreen from './components/LiveFullscreen.vue';
 import { useDashboardStore } from './stores/dashboard';
 import { useTheme } from './composables/useTheme';
 
@@ -20,5 +22,7 @@ onMounted(async () => {
             <AppSidebar />
         </div>
         <RouterView />
+        <ApprovalPopup />
+        <LiveFullscreen />
     </div>
 </template>

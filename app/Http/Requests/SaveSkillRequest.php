@@ -7,7 +7,7 @@ use App\Models\Agent;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
-/** Create (POST, name required) or update (PUT, every field optional) a project skill. */
+/** Create (POST, name required) or update (PUT, every field optional) a skill. */
 class SaveSkillRequest extends FormRequest
 {
     public function authorize(): bool

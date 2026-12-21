@@ -26,6 +26,10 @@ RULES = {
     "root": "Agents never get root. Do the work without sudo/su, or tell the user the command to run.",
     "remote": "Agents do not connect to other machines (ssh, scp, nc...). Tell the user instead.",
     "docker": "Ghost does not run Docker or Kubernetes. Put the exact command in your summary for the user to run.",
+    "docker_host": "No privileged containers, host namespaces, extra capabilities, devices or the Docker socket inside a container.",
+    "docker_mount": "Mount only folders inside this project (or named volumes) into containers.",
+    "docker_data": "Do not prune, delete volumes or run `down -v`: that deletes data. Tell the user the command instead.",
+    "docker_ghost": "Never touch Ghost's own containers, images or volumes (names starting with ghost). Work with this project's compose project only.",
     "system": "System commands (shutdown, mount, mkfs, systemctl...) are not allowed.",
     "kill": "Do not kill processes by name or every process (pkill, killall, kill -1). Kill only a PID you started.",
     "publish": "Publishing or pushing to a registry or GitHub is the user's job. Describe it in your summary.",
@@ -83,6 +87,36 @@ def program(argv):
     return "", []
 
 
+def docker_risk(args):
+    """Docker for agents allowed to use it (GHOST_AGENT_DOCKER=1): refuse what reaches past this project."""
+    joined = " ".join(args)
+    if re.search(r"--privileged|--(pid|network|net|ipc|uts|userns|cgroupns)[= ]host\b|--cap-add|--device\b|--security-opt|docker\.sock", joined):
+        return "docker_host"
+    removes = ("rm" in args or "down" in args) and any(a == "--volumes" or re.match(r"^-[a-zA-Z]*v[a-zA-Z]*$", a) for a in args)
+    if "prune" in args or removes or re.search(r"\bvolume\s+(rm|remove)\b", joined):
+        return "docker_data"
+    if any(re.match(r"^(ghost)([-_].*)?$", a) for a in args) or re.search(r"(-p|--project-name)[= ]ghost\b", joined):
+        return "docker_ghost"
+    project = os.path.realpath(os.getcwd())
+    for i, a in enumerate(args):
+        value = None
+        if a in ("-v", "--volume", "--mount") and i + 1 < len(args):
+            value = args[i + 1]
+        elif a.startswith(("--volume=", "--mount=")) or (a.startswith("-v") and len(a) > 2):
+            value = a.split("=", 1)[1] if "=" in a and a.startswith("--") else a[2:]
+        if not value:
+            continue
+        source = value.split(":", 1)[0]
+        m = re.search(r"(?:^|,)(?:source|src)=([^,]+)", value)
+        if m:
+            source = m.group(1)
+        if source.startswith(("/", "~", "..")) or source in (".",):
+            path = os.path.realpath(os.path.expanduser(source))
+            if path != project and not path.startswith(project + os.sep):
+                return "docker_mount"
+    return None
+
+
 def check_simple(name, args):
     flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
     longs = {a for a in args if a.startswith("--")}
@@ -94,6 +128,8 @@ def check_simple(name, args):
         return "remote"
     if name == "rsync" and any(re.match(r"^[^/\s]+:", a) for a in plain):
         return "remote"
+    if name in ("docker", "docker-compose") and os.environ.get("GHOST_AGENT_DOCKER") == "1":
+        return docker_risk(args)
     if name in ("docker", "docker-compose", "podman", "kubectl", "nerdctl", "helm"):
         return "docker"
     if name in ("shutdown", "reboot", "halt", "poweroff", "init", "systemctl", "service", "mount", "umount",

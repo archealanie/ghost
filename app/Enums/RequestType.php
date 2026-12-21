@@ -10,11 +10,18 @@ enum RequestType: string
     case Bugfix = 'bugfix';
     case Onboarding = 'onboarding';
     case Question = 'question';
+    case Setup = 'setup';
 
     /** The YAML file in resources/workflows that runs this type. */
     public function workflow(): string
     {
         return $this->value;
+    }
+
+    /** One fixed step: run options (presets, ticked phases) are for building and do not apply. */
+    public function singleStep(): bool
+    {
+        return $this === self::Question || $this === self::Setup;
     }
 
     public function label(): string
@@ -26,6 +33,7 @@ enum RequestType: string
             self::Bugfix => 'Bugfix',
             self::Onboarding => 'Onboarding',
             self::Question => 'Question',
+            self::Setup => 'Local environment',
         };
     }
 }

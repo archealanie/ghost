@@ -1,0 +1,7 @@
+{
+    "context": {
+        "fileFiltering": {
+            "customIgnoreFilePaths": [".aiw/.geminiignore"]
+        }
+    }
+}

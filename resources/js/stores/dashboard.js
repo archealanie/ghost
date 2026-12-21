@@ -21,6 +21,8 @@ export const useDashboardStore = defineStore('dashboard', () => {
     const phasePresets = ref([]);
     const loading = ref(true);
     const connected = ref(false);
+    // Live activity full screen (LiveFullscreen.vue): opened by you, or by itself when a run ends.
+    const liveFull = ref(false);
     let channelName = null;
 
     const runs = computed(() => currentRequest.value?.runs ?? []);
@@ -315,40 +317,33 @@ export const useDashboardStore = defineStore('dashboard', () => {
     const makeFolder = (parent, name) => api.post('/projects/folders', { parent, name });
 
     // Saved run options: each call answers with the full list, which replaces ours.
-    async function savePhasePreset(label, steps) {
-        phasePresets.value = await api.post('/phase-presets', { label, steps });
+    async function savePhasePreset(label, steps, developers = null) {
+        phasePresets.value = await api.post('/phase-presets', { label, steps, developers });
         return phasePresets.value.find((p) => p.saved && p.label === label)?.key ?? null;
     }
     async function renamePhasePreset(id, label) {
         phasePresets.value = await api.patch(`/phase-presets/${id}`, { label });
     }
-    async function updatePhasePresetSteps(id, steps) {
-        phasePresets.value = await api.patch(`/phase-presets/${id}`, { steps });
+    async function updatePhasePresetSteps(id, steps, developers = null) {
+        phasePresets.value = await api.patch(`/phase-presets/${id}`, { steps, developers });
     }
     async function deletePhasePreset(id) {
         phasePresets.value = await api.delete(`/phase-presets/${id}`);
     }
 
-    // Skills of one project (.aiw/skills/): Tuning edits them, Tuning and Agents assign them to agents.
+    // The agents' skills, shared by every project: edited and assigned on the Agents page.
     const skills = ref([]);
-    const skillsProject = ref(null);
-    async function loadSkills(pid = projectId.value) {
-        if (!pid) return (skills.value = []);
-        const list = await api.get(`/projects/${pid}/skills`);
-        skillsProject.value = pid;
-        skills.value = list;
-        return list;
+    async function loadSkills() {
+        skills.value = await api.get('/skills');
     }
     function putSkill(saved) {
-        const i = skills.value.findIndex((x) => x.slug === saved.slug);
-        if (i >= 0) skills.value.splice(i, 1, saved);
-        else skills.value = [...skills.value, saved].sort((a, b) => a.name.localeCompare(b.name));
+        skills.value = [...skills.value.filter((x) => x.slug !== saved.slug), saved].sort((a, b) => a.name.localeCompare(b.name));
         return saved;
     }
-    const saveSkill = async (pid, data, slug = null) => putSkill(await (slug ? api.put(`/projects/${pid}/skills/${slug}`, data) : api.post(`/projects/${pid}/skills`, data)));
-    const assignSkill = async (pid, slug, agent, assigned) => putSkill(await api.post(`/projects/${pid}/skills/${slug}/assign`, { agent, assigned }));
-    async function deleteSkill(pid, slug) {
-        await api.delete(`/projects/${pid}/skills/${slug}`);
+    const saveSkill = async (data, slug = null) => putSkill(await (slug ? api.put(`/skills/${slug}`, data) : api.post('/skills', data)));
+    const assignSkill = async (slug, agent, assigned) => putSkill(await api.post(`/skills/${slug}/assign`, { agent, assigned }));
+    async function deleteSkill(slug) {
+        await api.delete(`/skills/${slug}`);
         skills.value = skills.value.filter((x) => x.slug !== slug);
     }
 
@@ -360,11 +355,11 @@ export const useDashboardStore = defineStore('dashboard', () => {
     }
 
     return {
-        projects, overview, projectId, project, agents, engineList, currentRequest, approvals, activity, stream, streamRunId, loading, connected,
+        projects, overview, projectId, project, agents, engineList, currentRequest, approvals, activity, stream, streamRunId, loading, connected, liveFull,
         runs, streamRun, isBusy, paused, running, loadRunning, stopRequest, stopAll, waiting, startWaiting, dropWaiting, phasePresets,
         projectGit, requestGit, updateProject, removeProject, message,
         loadMeta, loadProjects, load, selectProject, submitRequest, decide, control, togglePause, continueRequest, thread, say, settle, clearThread, chat, scan, browse, makeFolder, savePhasePreset, renamePhasePreset, updatePhasePresetSteps, deletePhasePreset, onboard, apply,
-        skills, skillsProject, loadSkills, saveSkill, assignSkill, deleteSkill,
+        skills, loadSkills, saveSkill, assignSkill, deleteSkill,
     };
 });
 

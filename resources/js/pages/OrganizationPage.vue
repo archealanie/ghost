@@ -1,11 +1,11 @@
 <script setup>
 import AppFreshness from '../components/AppFreshness.vue';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDashboardStore } from '../stores/dashboard';
 import { useOrgState } from '../composables/useOrgState';
 import { useHandoffs } from '../composables/useHandoffs';
-import { STEP_TASKS, phaseOf, runtimeFor, tone } from '../lib/agents';
+import { ENGINE_LABELS, STEP_TASKS, phaseOf, runtimeFor, tone } from '../lib/agents';
 import { requestElapsed, stepElapsed } from '../lib/format';
 import PageHeader from '../components/PageHeader.vue';
 import AgentRuntime from '../components/AgentRuntime.vue';
@@ -13,8 +13,9 @@ import ReviewRounds from '../components/ReviewRounds.vue';
 import StoppedRunCard from '../components/StoppedRunCard.vue';
 import FlowStage from '../components/org/FlowStage.vue';
 import LiveFeed from '../components/LiveFeed.vue';
-import RequestComposer from '../components/RequestComposer.vue';
 import AiStream from '../components/AiStream.vue';
+import RequestComposer from '../components/RequestComposer.vue';
+import StreamEvents from '../components/StreamEvents.vue';
 import OnboardCard from '../components/OnboardCard.vue';
 import ApprovalModal from '../components/ApprovalModal.vue';
 import StopButton from '../components/StopButton.vue';
@@ -26,6 +27,23 @@ const handoffs = useHandoffs(store);
 
 const sel = ref(null);
 const openGate = ref(null);
+const feedOpen = ref(false);
+// The stream of the request shown here (until a new request's first agent starts, the store still holds the last one's lines).
+const streamStale = computed(() => !!store.streamRun && !!currentRequest.value && store.streamRun.work_request_id !== currentRequest.value.id);
+const streamRun = computed(() => (streamStale.value ? null : store.streamRun));
+const streamLines = computed(() => (streamStale.value ? [] : store.stream));
+const streamWorking = computed(() => streamRun.value?.status === 'running');
+const streamEngine = computed(() => [ENGINE_LABELS[streamRun.value?.engine] ?? streamRun.value?.engine, streamRun.value?.model].filter(Boolean).join(' · '));
+const feedClose = ref(null);
+const closeFeed = (e) => e.key === 'Escape' && (feedOpen.value = false);
+watch(feedOpen, async (open) => {
+    if (open) {
+        window.addEventListener('keydown', closeFeed);
+        await nextTick();
+        feedClose.value?.focus();
+    } else window.removeEventListener('keydown', closeFeed);
+});
+onUnmounted(() => window.removeEventListener('keydown', closeFeed));
 
 const sub = computed(() => {
     const r = currentRequest.value;
@@ -53,7 +71,7 @@ const activity = computed(() => {
     }
     return { kind: 'running', color: 'var(--accent)', title: 'Processing', text: r.status === 'queued' ? 'Starting the next step…' : 'Handing off to the next agent…' };
 });
-// Same numbers as the Workflow page: time on the running step, and the whole request.
+// Same numbers as the Live activity page: time on the running step, and the whole request.
 const stepTime = computed(() => (activity.value?.run ? stepElapsed(activity.value.run, now.value) : ''));
 const totalTime = computed(() => (activity.value ? requestElapsed(currentRequest.value, now.value) : ''));
 
@@ -103,7 +121,9 @@ async function approve(a) {
 </script>
 
 <template>
-    <main style="flex: 999 1 560px; min-width: 0; padding: 18px 24px 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px">
+    <main class="org">
+        <!-- Scrolls by itself when the window is too low; the live activity and the input below always stay whole. -->
+        <div class="top">
         <PageHeader :title="org.headline.value" :sub="sub" :size="22">
             <template #actions>
                 <RouterLink class="btn" to="/tuning">Tuning</RouterLink>
@@ -113,25 +133,25 @@ async function approve(a) {
         <OnboardCard v-if="!project && !store.loading" />
 
         <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: stretch">
-            <section class="card" aria-label="Organization" style="flex: 999 1 620px; min-width: 0; overflow: hidden">
+            <section class="card" aria-label="Organization" style="flex: 999 1 620px; min-width: 0; overflow: hidden; display: flex; flex-direction: column">
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 14px">
                     <h2 style="margin: 0; font-size: 15px; font-weight: 600">Organization</h2>
+                    <!-- What Ghost is doing right now. -->
+                    <div v-if="activity" role="status" aria-live="polite" style="position: relative; flex: 1 1 240px; min-width: 0; box-sizing: border-box; min-height: 34px; padding: 5px 12px; border-radius: 10px; overflow: hidden; display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); background: var(--panel2)">
+                        <span v-if="activity.kind === 'running'" class="busy-spinner" aria-hidden="true" :style="{ borderColor: `color-mix(in srgb, ${activity.color} 30%, transparent)`, borderTopColor: activity.color, borderRightColor: activity.color }" />
+                        <span v-else class="dot" aria-hidden="true" :style="{ background: activity.color, width: '10px', height: '10px', flex: 'none' }" />
+                        <span style="font-size: 13px; color: var(--text); flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis" :title="activity.text">{{ activity.title }}</span>
+                        <span v-if="totalTime" class="mono" style="font-size: 12px; color: var(--muted); flex: none; white-space: nowrap"><span v-if="stepTime" title="Time on this step">step {{ stepTime }} · </span><span title="Since the request was sent, including time waiting on you">total {{ totalTime }}</span></span>
+                        <span v-if="activity.kind === 'running'" class="busy-bar" aria-hidden="true" :style="{ background: activity.color }" />
+                    </div>
                     <div style="display: flex; gap: 6px; align-items: center">
-                        <button class="btn" type="button" style="min-height: 34px" :disabled="!currentRequest" @click="store.togglePause()">{{ paused ? 'Resume' : 'Pause' }}</button>
+                        <button class="btn" type="button" style="min-height: 34px" :disabled="!store.isBusy" @click="store.togglePause()">{{ paused ? 'Resume' : 'Pause' }}</button>
                         <StopButton style="min-height: 34px" />
-                        <RouterLink to="/agents" style="font-size: 13px; margin-left: 6px">Manage agents</RouterLink>
+                        <button type="button" class="linkish" style="margin-left: 6px" @click="feedOpen = true">Live activity</button>
                     </div>
                 </div>
                 <!-- The app you open is older than the code: rebuild to see the changes. -->
                 <AppFreshness :project-id="store.project?.id ?? null" :trigger="`${currentRequest?.id ?? ''}:${currentRequest?.status ?? ''}`" />
-                <!-- What Ghost is doing right now. -->
-                <div v-if="activity" role="status" aria-live="polite" style="position: relative; margin: 0 12px 10px; padding: 9px 12px; border-radius: 10px; overflow: hidden; display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); background: var(--panel2)">
-                    <span v-if="activity.kind === 'running'" class="busy-spinner" aria-hidden="true" :style="{ borderColor: `color-mix(in srgb, ${activity.color} 30%, transparent)`, borderTopColor: activity.color, borderRightColor: activity.color }" />
-                    <span v-else class="dot" aria-hidden="true" :style="{ background: activity.color, width: '10px', height: '10px', flex: 'none' }" />
-                    <span style="font-size: 13px; color: var(--text); flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis" :title="activity.text">{{ activity.title }}</span>
-                    <span v-if="totalTime" class="mono" style="font-size: 12px; color: var(--muted); flex: none; white-space: nowrap"><span v-if="stepTime" title="Time on this step">step {{ stepTime }} · </span><span title="Since the request was sent, including time waiting on you">total {{ totalTime }}</span></span>
-                    <span v-if="activity.kind === 'running'" class="busy-bar" aria-hidden="true" :style="{ background: activity.color }" />
-                </div>
                 <FlowStage
                     :names="org.names.value"
                     :status="org.status.value"
@@ -146,7 +166,7 @@ async function approve(a) {
                 />
             </section>
 
-            <aside style="flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+            <aside class="side-col">
                 <section v-if="selInfo" class="card" aria-label="Agent detail" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-color: var(--accent); margin-bottom: 6px">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px">
                         <div>
@@ -195,9 +215,90 @@ async function approve(a) {
             </aside>
         </div>
 
-        <RequestComposer />
-        <AiStream />
+        </div>
+
+        <!-- Like a chat, in one card: what the agent working now does streams above, the input stays at the bottom of the window. -->
+        <section class="card chat-card" aria-label="Live activity and request">
+            <AiStream />
+            <RequestComposer questions-only style="flex: none" />
+        </section>
+
+        <!-- Live activity: what the agent working now says and does (messages, tool calls, commands, diffs). -->
+        <div v-if="feedOpen" class="feed-backdrop" @click.self="feedOpen = false">
+            <section role="dialog" aria-modal="true" aria-label="Live activity" class="card feed-modal">
+                <header style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 18px; border-bottom: 1px solid var(--border)">
+                    <span class="dot" :style="{ background: streamWorking ? 'var(--green)' : 'var(--muted)' }" />
+                    <h2 style="margin: 0; font-size: 15px; font-weight: 600">{{ streamRun?.agent_name ?? 'Live activity' }}</h2>
+                    <span v-if="streamEngine" class="chip" style="font-size: 11px; padding: 0 7px">{{ streamEngine }}</span>
+                    <span style="font-size: 12px; color: var(--muted); flex: 1 1 120px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">
+                        {{ streamRun ? (STEP_TASKS[streamRun.step] ?? streamRun.step) : store.isBusy ? 'Starting…' : 'No agent is working' }}
+                    </span>
+                    <StopButton v-if="store.isBusy" compact />
+                    <RouterLink class="btn" to="/activity" style="min-height: 32px">Full activity</RouterLink>
+                    <button ref="feedClose" type="button" class="btn" style="min-height: 32px" @click="feedOpen = false">Close</button>
+                </header>
+                <div v-if="currentRequest" style="display: flex; gap: 10px; align-items: baseline; padding: 9px 18px; font-size: 13px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 10%, var(--panel))">
+                    <span style="flex: none; font-weight: 600; color: var(--accent)">You · #{{ currentRequest.id }}</span>
+                    <span style="flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ currentRequest.body || currentRequest.title }}</span>
+                </div>
+                <div class="aiw-scroll" aria-live="polite" style="flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px 18px 24px; background: var(--bg)">
+                    <div v-if="streamWorking && !streamLines.length" style="color: var(--muted); font-size: 12px">{{ streamRun.agent_name }} is working…</div>
+                    <StreamEvents :events="[...streamLines].reverse()" />
+                    <div v-if="!streamLines.length && !streamWorking" style="font-size: 13px; color: var(--muted)">When an agent works, its messages, tool calls, commands and diffs stream here live.</div>
+                </div>
+            </section>
+        </div>
 
         <ApprovalModal v-if="openGate" :approval="openGate" :decide="async (d) => { await store.decide(openGate, d.approved, d.feedback, d.extra); openGate = null; }" @close="openGate = null" />
     </main>
 </template>
+
+<style scoped>
+/* One window, no page scroll: diagram on top, live activity in the space left, input at the bottom. */
+.org {
+    flex: 999 1 560px;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    padding: 0 24px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+/* Gives way first when space runs out. The side margins put its scrollbar at the window edge. */
+.top {
+    flex: 0 1000 auto;
+    min-height: 120px;
+    overflow-y: auto;
+    margin: 0 -24px;
+    padding: 18px 24px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.top > * { flex: none; }
+.top, .side-col { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--accent) 45%, transparent) transparent; }
+.live { min-height: 180px; }
+.side-col { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+/* Next to the diagram: as high as the diagram, and scrolls when it holds more (approvals, review rounds). */
+@media (min-width: 1200px) {
+    .side-col { contain: size; overflow-y: auto; }
+}
+/* Phones and very low windows: a normal scrolling page. */
+@media (max-width: 800px), (max-height: 560px) {
+    .org { height: auto; position: static; }
+    .top { flex: none; overflow: visible; }
+    .live { min-height: 360px; }
+}
+/* The stream and the request input share one card: the inner cards lose their own frame. */
+.chat-card { flex: 1 1 auto; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.chat-card > :deep(.card) { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.chat-card > :deep(.card + .card) { border-top: 1px solid var(--border); }
+.linkish { all: unset; cursor: pointer; font-size: 13px; color: var(--accent); }
+.linkish:hover, .linkish:focus-visible { text-decoration: underline; }
+.feed-backdrop { position: fixed; inset: 0; z-index: 55; display: grid; place-items: center; padding: 24px; background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.feed-modal { width: 100%; max-width: 1100px; height: 85vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
+</style>

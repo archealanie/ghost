@@ -8,7 +8,7 @@ use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Process;
 
 /**
- * Runs on the engine-auth container, which has the CLIs and their login volumes but never runs agent jobs,
+ * Runs on the worker's engine-auth process, which has the CLIs and their login volumes but never runs agent jobs,
  * so signing in does not wait behind a long agent run.
  */
 class EngineAuthJob implements ShouldQueue

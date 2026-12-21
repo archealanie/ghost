@@ -24,6 +24,8 @@ class GhostSettings
         'agent_timeout' => 'ghost.agent_timeout',
         'stop_grace_seconds' => 'ghost.stop_grace_seconds',
         'timezone' => 'ghost.timezone',
+        'commit_name' => 'ghost.commit_name',
+        'commit_email' => 'ghost.commit_email',
     ];
 
     private const CACHE_KEY = 'ghost:settings';

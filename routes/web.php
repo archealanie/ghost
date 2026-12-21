@@ -39,6 +39,12 @@ Route::prefix('api')->group(function () {
     Route::post('phase-presets', [PhasePresetController::class, 'store']);
     Route::patch('phase-presets/{phasePreset}', [PhasePresetController::class, 'update']);
     Route::delete('phase-presets/{phasePreset}', [PhasePresetController::class, 'destroy']);
+    Route::post('preview', [WorkRequestController::class, 'preview']);
+    Route::get('skills', [SkillController::class, 'index']);
+    Route::post('skills', [SkillController::class, 'store']);
+    Route::put('skills/{skill}', [SkillController::class, 'update']);
+    Route::post('skills/{skill}/assign', [SkillController::class, 'assign']);
+    Route::delete('skills/{skill}', [SkillController::class, 'destroy']);
     Route::get('settings', [MetaController::class, 'settings']);
     Route::patch('settings', [MetaController::class, 'updateSettings']);
     Route::post('health', [MetaController::class, 'runHealth']);
@@ -66,17 +72,6 @@ Route::prefix('api')->group(function () {
     Route::get('projects/{project}/memory', [MemoryController::class, 'index']);
     Route::get('projects/{project}/memory/file', [MemoryController::class, 'show']);
     Route::put('projects/{project}/memory/file', [MemoryController::class, 'update']);
-    Route::get('projects/{project}/skills', [SkillController::class, 'index']);
-    Route::post('projects/{project}/skills', [SkillController::class, 'store']);
-    Route::put('projects/{project}/skills/{skill}', [SkillController::class, 'update']);
-    Route::post('projects/{project}/skills/{skill}/assign', [SkillController::class, 'assign']);
-    Route::delete('projects/{project}/skills/{skill}', [SkillController::class, 'destroy']);
-    Route::post('projects/{project}/skills/{skill}/share', [SkillController::class, 'share']);
-    Route::post('projects/{project}/skills/{skill}/export', [SkillController::class, 'export']);
-    Route::post('projects/{project}/skills-library/{skill}', [SkillController::class, 'import']);
-    Route::get('projects/{project}/cli-skills', [SkillController::class, 'cli']);
-    Route::get('skill-library', [SkillController::class, 'library']);
-    Route::delete('skill-library/{skill}', [SkillController::class, 'forget']);
 
     Route::get('requests', [WorkRequestController::class, 'index']);
     Route::get('requests/{workRequest}', [WorkRequestController::class, 'show']);

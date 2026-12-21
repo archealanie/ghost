@@ -93,7 +93,9 @@ abstract class CliEngine implements Engine
             }
         };
 
-        $command = self::jailed($this->command($task), $task->workingDirectory, $task->readOnly());
+        // A Docker socket the agent was given (DOCKER_HOST) must be reachable through the jail.
+        $socket = str_starts_with((string) ($task->env['DOCKER_HOST'] ?? ''), 'unix://') ? [substr($task->env['DOCKER_HOST'], 7)] : [];
+        $command = self::jailed($this->command($task), $task->workingDirectory, $task->readOnly(), $socket);
         $grouped = (bool) config('ghost.process_group', true);
         if ($grouped) {
             // Own session and process group: the CLI's pid is the group id for signals.
@@ -190,9 +192,10 @@ abstract class CliEngine implements Engine
      * folder (read-only on read steps), the CLI home and /tmp, and system folders read-only. See config ghost.jail.
      *
      * @param  list<string>  $command
+     * @param  list<string>  $extraReadWrite  more paths the command may use (a Docker socket)
      * @return list<string>
      */
-    public static function jailed(array $command, string $projectPath, bool $readOnly = false): array
+    public static function jailed(array $command, string $projectPath, bool $readOnly = false, array $extraReadWrite = []): array
     {
         $jail = config('ghost.jail', []);
         if (! ($jail['enabled'] ?? false)) {
@@ -202,7 +205,7 @@ abstract class CliEngine implements Engine
         $expand = fn (string $p) => $p === '~' ? $home : (str_starts_with($p, '~/') ? $home.substr($p, 1) : $p);
 
         $args = [$jail['binary'] ?? 'ghost-jail', $readOnly ? '--ro' : '--rw', $projectPath];
-        foreach ($jail['read_write'] ?? [] as $path) {
+        foreach ([...$jail['read_write'] ?? [], ...$extraReadWrite] as $path) {
             array_push($args, '--rw', $expand($path));
         }
         foreach ($jail['read_only'] ?? [] as $path) {
@@ -231,7 +234,9 @@ abstract class CliEngine implements Engine
             }
         }
 
-        return [...$env, 'NO_COLOR' => '1', 'CI' => '1', 'GHOST_AGENT' => '1'];
+        return [...$env, 'NO_COLOR' => '1', 'CI' => '1', 'GHOST_AGENT' => '1',
+            // Lets Gemini read .aiw/ although git ignores it (ProjectMemory::hideFromGit). Your own Gemini settings win.
+            'GEMINI_CLI_SYSTEM_DEFAULTS_PATH' => resource_path('gemini/system-defaults.json')];
     }
 
     protected function terminate(InvokedProcessContract $process, bool $grouped, Closure $onEvent): string

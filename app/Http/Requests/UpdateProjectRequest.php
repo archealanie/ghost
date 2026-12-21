@@ -36,7 +36,7 @@ class UpdateProjectRequest extends FormRequest
             'default_phases.preset' => ['required_with:default_phases', 'string', Rule::in([...app(PhasePresets::class)->keys(), 'custom'])],
             'default_phases.steps' => ['nullable', 'array'],
             'default_phases.steps.*' => ['string', 'regex:/^[a-z_]+$/'],
-            // Tuning for new requests (Tuning page). A missing key means Ghost's default.
+            // This project's own values for new requests (API only). A missing key means Ghost's default.
             'run_defaults' => ['sometimes', 'nullable', 'array'],
             'run_defaults.gates' => ['nullable', 'array:'.implode(',', array_keys(config('ghost.gates')))],
             'run_defaults.gates.*' => ['boolean'],

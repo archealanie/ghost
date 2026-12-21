@@ -6,6 +6,7 @@ use App\Engines\EngineManager;
 use App\Engines\EngineResult;
 use App\Enums\RequestStatus;
 use App\Enums\RunStatus;
+use App\Jobs\ContinueAfterQuota;
 use App\Models\Agent;
 use App\Models\WorkRequest;
 use App\Workflows\WorkflowRunner;
@@ -41,6 +42,51 @@ class ContinueTest extends WorkflowTestCase
         $this->travelTo('2026-12-17 09:39:00');
         $until = app(EngineManager::class)->resetTime(self::CLAUDE_LIMIT);
         $this->assertSame('2026-12-17 12:40:00', $until->format('Y-m-d H:i:s'));
+    }
+
+    public function test_reset_times_with_a_date_and_resets_of_this_minute(): void
+    {
+        $at = fn (string $text) => app(EngineManager::class)->resetTime("You've hit your weekly limit · resets $text")?->format('Y-m-d H:i:s');
+
+        $this->travelTo('2026-12-20 11:40:20');
+        $this->assertSame('2026-12-23 15:00:00', $at('Dec 23, 3pm (UTC)'));
+        $this->assertSame('2026-12-23 07:30:00', $at('Dec 23 at 3:30pm (Asia/Manila)'));
+        $this->assertSame('2027-01-02 09:00:00', $at('Jan 2, 9am (UTC)'));
+        $this->assertSame('2026-12-20 11:41:20', $at('11:40am (UTC)')); // just now, not tomorrow
+        $this->assertSame('2026-12-21 11:00:00', $at('11am (UTC)'));
+    }
+
+    public function test_a_run_whose_wait_is_over_continues_even_if_its_delayed_job_was_lost(): void
+    {
+        $this->fakeAgents();
+        $this->travelTo('2026-12-20 12:00:00');
+        $waiting = fn (string $why, string $until) => WorkRequest::create(['project_id' => $this->project->id, 'title' => 'x', 'body' => 'x', 'type' => 'bugfix',
+            'status' => RequestStatus::Paused, 'phases' => ['implement'], 'current_step' => 'implement', 'pending_step' => 'implement',
+            'state' => ['hold' => ['why' => $why, 'until' => $until, 'text' => 't']]]);
+        $over = $waiting('quota', '2026-12-20T11:40:00+00:00');
+        $early = $waiting('quota', '2026-12-20T16:40:00+00:00');
+        $error = $waiting('error', '2026-12-20T11:40:00+00:00');
+
+        ContinueAfterQuota::sweep();
+
+        $this->assertSame(1, $over->runs()->where('step', 'implement')->count());
+        $this->assertNotSame(RequestStatus::Paused, $over->fresh()->status);
+        $this->assertSame(RequestStatus::Paused, $early->fresh()->status);
+        $this->assertSame(RequestStatus::Paused, $error->fresh()->status);
+    }
+
+    public function test_a_run_still_out_of_quota_waits_for_the_new_reset(): void
+    {
+        $this->travelTo('2026-12-20 12:00:00');
+        config(['ghost.engines.codex.enabled' => false]);
+        app(EngineManager::class)->markOutOfQuota('claude', 'resets 5pm (UTC)');
+        $request = WorkRequest::create(['project_id' => $this->project->id, 'title' => 'x', 'body' => 'x', 'type' => 'bugfix', 'status' => RequestStatus::Paused,
+            'pending_step' => 'implement', 'state' => ['hold' => ['why' => 'quota', 'until' => '2026-12-20T11:40:00+00:00', 'text' => 't']]]);
+
+        ContinueAfterQuota::sweep();
+
+        $this->assertSame(RequestStatus::Paused, $request->fresh()->status);
+        $this->assertStringStartsWith('2026-12-20T17:00:00', $request->fresh()->stateValue('hold.until'));
     }
 
     public function test_codex_limit_wording_gives_its_reset_time(): void

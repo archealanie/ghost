@@ -99,7 +99,7 @@ function openDashboard(p, e) {
                     <div><div class="lbl">Last run</div><div style="font-weight: 600; margin-top: 2px">{{ p.last }}</div></div>
                 </div>
                 <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                    <button class="btn" type="button" style="flex: 1 1 120px" @click="go(p, '/workflow')">Open workflow</button>
+                    <button class="btn" type="button" style="flex: 1 1 120px" @click="go(p, '/activity')">Live activity</button>
                     <button class="btn" type="button" style="flex: 1 1 120px" @click="go(p, '/')">New request</button>
                     <button class="btn" type="button" style="flex: 1 1 90px" @click="go(p, '/memory')">Memory</button>
                     <button class="btn" type="button" style="flex: 1 1 120px" @click="envFor = p">Docker &amp; DB</button>

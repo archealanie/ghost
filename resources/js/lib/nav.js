@@ -32,7 +32,6 @@ const NAMES = {
     '/': 'Organization',
     '/projects': 'Projects',
     '/tuning': 'Tuning',
-    '/workflow': 'Workflow',
     '/activity': 'Live activity',
     '/agents': 'Agents',
     '/memory': 'Memory',

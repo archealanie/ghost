@@ -5,7 +5,7 @@ namespace App\Http\Resources;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** One project skill, as App\Services\ProjectSkills reads it from .aiw/skills/<slug>/SKILL.md. */
+/** One skill, as App\Services\AgentSkills reads it from Ghost's skill folder (<slug>/SKILL.md). */
 class SkillResource extends JsonResource
 {
     public function toArray(Request $request): array
@@ -19,7 +19,6 @@ class SkillResource extends JsonResource
             'types' => $this->resource['types'] ?? [],
             'enabled' => $this->resource['enabled'],
             'body' => $this->resource['body'],
-            'path' => $this->resource['path'] ?? null,
         ];
     }
 }

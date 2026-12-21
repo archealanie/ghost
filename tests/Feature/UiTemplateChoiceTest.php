@@ -22,7 +22,7 @@ class UiTemplateChoiceTest extends WorkflowTestCase
 
     private function newProject(string $body = 'A to-do app with a list screen'): int
     {
-        return $this->postJson("/api/projects/{$this->project->id}/requests", ['body' => $body, 'type' => 'new_project', 'phases' => ['architecture', 'implement'], 'gates' => ['architecture' => false]])
+        return $this->postJson("/api/projects/{$this->project->id}/requests", ['body' => $body, 'type' => 'new_project', 'phases' => ['architecture', 'implement'], 'gates' => ['architecture' => false, 'environment' => false]])
             ->assertCreated()->json('data.id');
     }
 

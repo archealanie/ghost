@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Process;
 /**
  * Read-only git for runs. Ghost never branches, commits, pushes or resets: the user owns git.
  * The only write is init(), and only when you tick "git init" while onboarding a folder.
+ * (ProjectMemory::hideFromGit adds .aiw/ to the local .git/info/exclude; that runs no git command.)
  */
 class GitService
 {

@@ -9,15 +9,17 @@ export const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 /**
  * Commands for the handoff card from the (edited) suggestions. `paths`: the run's own files, so only
  * those get staged; null (older runs, no snapshot from the start) falls back to `git add -A`.
+ * `name`, `email`: who commits (author and committer); empty leaves it to your own git config.
  */
-export function handoffCommands({ branch, commit, paths = null }) {
+export function handoffCommands({ branch, commit, paths = null, name = '', email = '' }) {
     const [subject, ...rest] = String(commit ?? '').trim().split('\n');
     const body = rest.join('\n').trim();
     const lines = [];
     if (branch?.trim()) lines.push(`git switch -c ${shq(branch.trim())}`);
     const own = paths === null ? null : paths.filter((f) => !f.startsWith('.aiw/'));
     lines.push(own === null ? 'git add -A' : own.length ? `git add -- ${own.map(shq).join(' ')}` : 'git status  # the run changed no files');
-    lines.push(`git commit -m ${shq(subject || 'update')}${body ? ` -m ${shq(body)}` : ''}`);
+    const as = (name.trim() ? ` -c user.name=${shq(name.trim())}` : '') + (email.trim() ? ` -c user.email=${shq(email.trim())}` : '');
+    lines.push(`git${as} commit -m ${shq(subject || 'update')}${body ? ` -m ${shq(body)}` : ''}`);
     return lines.join('\n');
 }
 

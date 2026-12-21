@@ -16,6 +16,8 @@ use App\Models\Agent;
 use App\Models\AgentRun;
 use App\Models\Approval;
 use App\Models\WorkRequest;
+use App\Services\AgentSkills;
+use App\Services\AgentPicker;
 use App\Services\AgentRunner;
 use App\Services\Attachments;
 use App\Services\Broadcaster;
@@ -23,7 +25,6 @@ use App\Services\DocTemplates;
 use App\Services\GitService;
 use App\Services\ProjectEnvironment;
 use App\Services\ProjectMemory;
-use App\Services\ProjectSkills;
 use App\Services\StoryPlanner;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -107,6 +108,7 @@ class WorkflowRunner
     {
         $definition = $this->definition($request);
         $path = $request->project->path;
+        $this->memory->hideFromGit($request->project);
 
         // Read-only facts: where git stood when the run started. Ghost never branches or commits.
         if ($this->git->isRepo($path)) {
@@ -198,9 +200,13 @@ class WorkflowRunner
         // What this step was asked (its review feedback included), so Continue can ask it again after a failure.
         $request->putState(['messages' => [], 'last_step' => ['id' => $stepId, 'story' => $story['n'] ?? null, 'feedback' => $feedback]]);
 
-        $step['agent_key'] = $agent->key; // templates apply by the agent that really runs (backend or frontend)
+        $step['agent_key'] = $agent->key; // templates apply by the agent that really runs (AgentPicker)
         $step['images'] = $this->templates->imagesFor($request, $step);
         $prompt = $this->prompt($request, $step, $story, $feedback, $messages);
+        // The first fix round may continue the developer's session; later rounds want a fresh look.
+        $previous = $attempt === 1 && $feedback && $step['agent'] === 'developer' && ($step['mode'] ?? 'read') === 'edit'
+            ? $request->runs()->where('step', $step['id'])->when(isset($story['n']), fn ($q) => $q->where('story', $story['n']))->latest('id')->first()
+            : null;
         $before = $this->gitState($request);
         $edits = ($step['mode'] ?? 'read') !== 'read';
         $files = $edits ? $this->git->fingerprint($request->project->path) : null;
@@ -209,7 +215,7 @@ class WorkflowRunner
             $request->putState(['story_base' => ['n' => $story['n'], 'files' => $files]]);
         }
         try {
-            $run = $this->runner->run($request, $agent, $step, $prompt, $story, $attempt);
+            $run = $this->runner->run($request, $agent, $step, $prompt, $story, $attempt, $previous);
         } catch (NoEngineAvailable $e) {
             // No engine can take the step (all out of quota, or none enabled): wait, never fail.
             $this->holdForEngines($request, $stepId, $feedback, $story, $e->getMessage());
@@ -264,6 +270,12 @@ class WorkflowRunner
         if ($step['id'] === 'refine') {
             $this->afterRefine($request, $definition, $story, $run);
 
+            return;
+        }
+        if ($step['id'] === 'setup') {
+            $this->connectEnvironment($request, $run);
+        }
+        if ($this->tooManyContainers($request, $step, $story, $run)) {
             return;
         }
         if ($this->checkVerdict($request, $definition, $step, $story, $run)) {
@@ -697,19 +709,30 @@ class WorkflowRunner
 
         return match ($step['when'] ?? null) {
             null => true,
-            'security_sensitive' => (bool) $request->stateValue('flags.security'),
-            'story_security' => (bool) ($this->currentStory($request)['security'] ?? $request->stateValue('flags.security')),
+            'security_sensitive' => (bool) $request->stateValue('flags.security') || $this->sensitiveWithoutPlan($request),
+            'story_security' => (bool) ($this->currentStory($request)['security'] ?? $request->stateValue('flags.security')) || $this->sensitiveWithoutPlan($request),
             default => true,
         };
+    }
+
+    /** You skipped the step that marks a change as security-sensitive: then the request's own words do. */
+    private function sensitiveWithoutPlan(WorkRequest $request): bool
+    {
+        return $request->phases !== null
+            && array_intersect(['spec', 'reproduce', 'brief', 'prd'], $request->phases) === []
+            && AgentPicker::sensitive($request->title.' '.$request->body);
     }
 
     private function agentFor(WorkRequest $request, array $step): Agent
     {
         $key = $step['agent'];
         if ($key === 'developer') {
-            $story = ! empty($step['per_story']) ? $this->currentStory($request) : [];
-            $text = ($story['title'] ?? '').' '.$request->title.' '.(empty($story) ? $request->body : '');
-            $key = StoryPlanner::side($text);
+            // Only a real story has words of its own; without stories the request is the story.
+            $story = ! empty($step['per_story']) && $request->stateValue('stories', []) !== [] ? $this->currentStory($request) : [];
+            // A run option with one developer gives them every build step, except work that is DevOps', QA's or the Tech Writer's.
+            $key = AgentPicker::builder($request, (string) ($story['title'] ?? ''), StoryPlanner::onlyDeveloper($request->overrides['developers'] ?? null));
+        } elseif ($request->type === RequestType::Question && $key === 'architect') {
+            $key = AgentPicker::answerer((string) $request->body);
         }
 
         return Agent::byKey($key);
@@ -758,10 +781,17 @@ class WorkflowRunner
                 ? "## Request (no spec was written in this run: treat this as the spec)\n**{$request->title}**\n\n{$request->body}"
                 : "## Original request\n{$request->title}";
         }
-        if (($step['gate'] ?? null) === 'environment') {
+        if (($step['gate'] ?? null) === 'environment' || $step['id'] === 'setup') {
+            $docker = AgentRunner::dockerEnv(Agent::byKey($step['agent_key'] ?? $step['agent']), $step['mode'] ?? 'read') !== [];
             $parts[] = "## Ports\nGhost already uses these host ports: ".implode(', ', ProjectEnvironment::reservedPorts())
                 .'. Publish the app and the database on other host ports (e.g. 8090 and 33061), set through .env so the user can change them. '
-                .'Ghost does not run Docker: end with "## Start the environment" and one code block of the exact commands the user runs (start the stack, run migrations).';
+                .($docker
+                    ? 'You can run Docker: start the stack and run the migrations yourself. Still end with "## Start the environment" and one code block of the exact commands, so the user can start it again later.'
+                    : 'Ghost does not run Docker: end with "## Start the environment" and one code block of the exact commands the user runs (start the stack, run migrations).');
+        }
+        if ($request->type === RequestType::NewProject && ($max = (int) config('ghost.max_containers')) > 0
+            && ($step['id'] === 'architecture' || ($step['mode'] ?? 'read') !== 'read')) {
+            $parts[] = self::containersSection($max);
         }
         if (($env = $this->environment->promptSection($project)) !== '' && ($step['mode'] ?? 'read') !== 'read') {
             $parts[] = $env;
@@ -777,7 +807,7 @@ class WorkflowRunner
         }
         // Skills only when this request needs them: its words decide, with the story and your notes.
         $about = implode("\n", array_filter([$request->title, $request->body, $story['title'] ?? null, $feedback, ...$messages]));
-        if (($skills = app(ProjectSkills::class)->promptSection($project, $step['agent_key'] ?? $step['agent'], $request->type->value, $about)) !== '') {
+        if (($skills = app(AgentSkills::class)->promptSection($request, $step['agent_key'] ?? $step['agent'], $about)) !== '') {
             $parts[] = $skills;
         }
         if (($files = app(Attachments::class)->promptSection($project, $request->attachments ?? [])) !== '') {
@@ -937,6 +967,67 @@ class WorkflowRunner
             $run->forceFill(['artifact' => $artifact])->save();
             $this->broadcaster->run($run);
         }
+    }
+
+    /** After a local setup: connect Ghost to the project's database, so agents can use it. Best effort, never fails the run. */
+    private function connectEnvironment(WorkRequest $request, AgentRun $run): void
+    {
+        try {
+            $connection = $this->environment->suggest($request->project, (string) $run->output)['connection'];
+            $check = $this->environment->check($connection);
+            if ($check['ok']) {
+                $this->environment->save($request->project, $connection);
+            }
+            $note = $check['ok']
+                ? "Connected to the project's database ({$connection['driver']} on port {$connection['port']}): agents use it from now on."
+                : "Could not connect to the project's database: {$check['message']} Connect it on the project page when it runs.";
+        } catch (Throwable $e) {
+            $note = "Could not connect to the project's database: ".Str::limit($e->getMessage(), 200);
+        }
+        $request->putState(['setup_connection' => $note]);
+        $this->event($run, 'status', ['text' => $note]);
+    }
+
+    public static function containersSection(int $max): string
+    {
+        return "## Containers\nThe project's Docker Compose stack has at most $max services (each one is a container), also when the request lists more. "
+            .'Combine processes instead of adding services: the web server, PHP-FPM (or the app server), queue workers, the scheduler and a websocket server '
+            .'run in one app container under a process manager such as supervisord, and the frontend is built into that image. '
+            .'A typical stack is app, database and cache. Add a service for a tool (mail catcher, admin UI, dev server) only when the stories need it and it fits. '
+            .'Ghost counts the services in the compose file after every build step and sends the work back when there are more.';
+    }
+
+    /**
+     * New projects: the compose file has more services than ghost.max_containers allows. The step goes back to
+     * the agent that ran it, twice at most; after that the run goes on and says so.
+     *
+     * @return bool true when the step was sent back
+     */
+    private function tooManyContainers(WorkRequest $request, array $step, array $story, AgentRun $run): bool
+    {
+        $max = (int) config('ghost.max_containers');
+        if ($max < 1 || $request->type !== RequestType::NewProject || ($step['mode'] ?? 'read') === 'read') {
+            return false;
+        }
+        $services = $this->environment->services($request->project);
+        if (count($services) <= $max) {
+            return false;
+        }
+        $key = 'containers.'.$this->loopKey($step['id'], $story);
+        $tries = (int) $request->stateValue($key, 0);
+        $list = implode(', ', $services);
+        if ($tries >= 2) {
+            $this->event($run, 'status', ['text' => 'The compose file still has '.count($services)." services ($list), more than the $max allowed. Going on; merge them yourself or raise GHOST_MAX_CONTAINERS.", 'tone' => 'amber']);
+
+            return false;
+        }
+        $request->putState([$key => $tries + 1]);
+        $this->event($run, 'status', ['text' => 'The compose file has '.count($services)." services, more than the $max allowed. Back to {$run->agent->name} to merge them.", 'tone' => 'amber']);
+        $this->dispatchStep($request, $step['id'], 'The compose file has '.count($services)." services ($list), but this project may have at most $max. "
+            ."Merge them down to $max or fewer: run the extra processes in the app container under a process manager, and update the README and architecture notes to match. "
+            .'Keep everything the stories need working.');
+
+        return true;
     }
 
     /** @return bool true when the verdict sent the run elsewhere */
@@ -1190,15 +1281,18 @@ class WorkflowRunner
 
     private function finish(WorkRequest $request, WorkflowDefinition $definition): void
     {
-        // A question's result is the answer itself, not a change report.
-        $summary = $request->type === RequestType::Question
+        // A question's result is the answer itself, a local setup's the DevOps report, not a change report.
+        $summary = $request->type->singleStep()
             ? (string) $request->runs()->where('status', RunStatus::Succeeded)->latest('id')->value('output')
             : $this->summary($request);
+        if ($note = $request->stateValue('setup_connection')) {
+            $summary .= "\n\n## Ghost\n$note";
+        }
         // The changes are on disk, but the app you open may still run an older build: say so plainly.
         if ($request->type !== RequestType::Question && ($stale = $this->environment->staleNote($request->project)) !== '') {
             $summary = "$stale\n\n$summary";
         }
-        $request->forceFill(['summary' => Str::limit($summary, 5000)])->save();
+        $request->forceFill(['summary' => Str::limit($summary, 8000)])->save();
 
         if ($definition->gate === 'handoff') {
             $payload = $this->handoff($request, $definition);
@@ -1363,7 +1457,18 @@ class WorkflowRunner
         return trim("Ghost made no commits. Your changes are in the working tree, compared with {$p['base']}.\n\n"
             ."## Changes\n```\n".($p['diff_stat'] ?: '(no changes)')."\n```\n\n"
             .'## Branch'."\n{$s['branch']}\n\n## Commit message\n{$s['commit']}\n\n## PR title\n{$s['pr_title']}\n\n## PR body\n{$s['pr_body']}\n\n"
-            ."## Commands (run them yourself)\n```\ngit switch -c {$s['branch']}\n".$this->addCommand($p['paths'] ?? null).' && git commit -m "'.str_replace('"', '\\"', strtok($s['commit'], "\n"))."\"\n```");
+            ."## Commands (run them yourself)\n```\ngit switch -c {$s['branch']}\n".$this->addCommand($p['paths'] ?? null).' && '.$this->commitCommand().' -m "'.str_replace('"', '\\"', strtok($s['commit'], "\n"))."\"\n```");
+    }
+
+    /** `git commit` as the person set in Settings (author and committer); without one, git uses your own config. */
+    private function commitCommand(): string
+    {
+        $as = '';
+        foreach (['user.name' => config('ghost.commit_name'), 'user.email' => config('ghost.commit_email')] as $key => $value) {
+            $as .= $value ? " -c $key=".escapeshellarg($value) : '';
+        }
+
+        return "git$as commit";
     }
 
     /** `git add` for the run's own files; `-A` only when Ghost has no snapshot from the run's start. */
@@ -1403,19 +1508,90 @@ class WorkflowRunner
         return array_values(array_column(array_filter($this->git->changesSince($request->project->path, $baseline), fn ($c) => ! in_array($c['kind'], ['reverted', 'removed'], true)), 'path'));
     }
 
+    /**
+     * The report at the end of a run, in four parts: what was done, what changed, what needs you,
+     * and what else to know, then the last agent's own notes (never cut off by a long file list).
+     */
     private function summary(WorkRequest $request): string
     {
         $path = $request->project->path;
-        $stat = $this->git->isRepo($path) ? $this->git->diffStat($path, $request->diffBase(), $this->runPaths($request)) : '';
-        $artifacts = $request->runs()->whereNotNull('artifact')->orderBy('id')->pluck('artifact')->unique();
-        $last = $request->runs()->where('status', RunStatus::Succeeded)->latest('id')->first();
+        $repo = $this->git->isRepo($path);
+        $failOn = collect($this->definition($request)->steps)->mapWithKeys(fn ($s) => [$s['id'] => $s['verdict']['fail'] ?? null]);
+        $runs = $request->runs()->with('agent')->where('status', RunStatus::Succeeded)->orderBy('id')->get();
+        $last = $runs->last();
+
+        // What was done: each step once (its last run), with the verdict it gave.
+        $done = [];
+        $needs = [];
+        foreach ($runs->groupBy('step') as $step => $group) {
+            $run = $group->last();
+            $who = $run->agent?->name ?? 'Agent';
+            preg_match_all('/\b(VERDICT|TESTS|SECURITY):\s*(PASS|CHANGES|FAIL)\b/i', (string) $run->output, $m);
+            $verdict = $m[0] ? strtoupper(end($m[1]).': '.end($m[2])) : null;
+            $done[] = "- $who: ".str_replace('_', ' ', $step).($verdict ? " · $verdict" : '').($group->count() > 1 ? " ({$group->count()} tries)" : '');
+            if (($fail = $failOn[$step] ?? null) && preg_match('/'.$fail.'/i', (string) $run->output)) {
+                $needs[] = "- $who did not pass".($verdict ? " ($verdict)" : '').'. Read its notes below, then fix it or run it again.';
+            }
+        }
+
+        // What changed: only the files this run touched, when Ghost took a snapshot at the start.
+        [$changed, $files] = $this->changedFiles($request, $repo);
+        if ($files > 0) {
+            $needs[] = '- Check the changes and commit them when you are happy. Ghost makes no commits.';
+        }
+
+        $good = [];
+        if ($request->start_head) {
+            $good[] = '- Started on `'.($request->start_branch ?: 'detached HEAD').'` at `'.substr($request->start_head, 0, 7).'`. The changes are in your working tree.';
+        } elseif ($repo) {
+            $good[] = '- The project has no git commits yet. Commit once so later reports can show exactly what each run changed.';
+        }
+        foreach ($request->runs()->whereNotNull('artifact')->orderBy('id')->pluck('artifact')->unique() as $file) {
+            $good[] = "- Handoff file: `$file`";
+        }
 
         return trim(
-            ($request->start_head ? 'Started on `'.($request->start_branch ?: 'detached HEAD').'` at `'.substr($request->start_head, 0, 7)."`. Ghost made no commits; the changes are in your working tree.\n\n" : '')
-            ."## Changes\n".($stat !== '' ? "```\n$stat\n```" : '(no code changes)')
-            .($artifacts->isNotEmpty() ? "\n\n## Handoff files\n".$artifacts->map(fn ($a) => "- $a")->implode("\n") : '')
-            .($last ? "\n\n## {$last->agent->name}\n".Str::limit((string) $last->output, 3000) : '')
+            "## What was done\n".($done ? implode("\n", $done) : '- Nothing finished.')
+            ."\n\n## What changed\n$changed"
+            ."\n\n## Needs you\n".($needs ? implode("\n", $needs) : '- Nothing.')
+            .($good ? "\n\n## Good to know\n".implode("\n", $good) : '')
+            .($last ? "\n\n## {$last->agent?->name} notes\n".Str::limit(trim((string) $last->output), 3000) : '')
         );
+    }
+
+    /**
+     * The "What changed" part and how many files it names. At most 20 files are listed.
+     *
+     * @return array{0: string, 1: int}
+     */
+    private function changedFiles(WorkRequest $request, bool $repo): array
+    {
+        if (! $repo) {
+            return ['- Not a git repository, so Ghost cannot list the changed files.', 0];
+        }
+        $baseline = $request->stateValue('baseline');
+        if (is_array($baseline) && ! $request->diff_base) {
+            $changes = array_values(array_filter($this->git->changesSince($request->project->path, $baseline), fn ($c) => $c['kind'] !== 'reverted'));
+            $lines = array_map(fn ($c) => "- `{$c['path']}` {$c['kind']}", $changes);
+        } else {
+            // A base you typed, or an older run without a snapshot: the working tree against that base.
+            $stat = $this->git->diffStat($request->project->path, $request->diffBase(), $this->runPaths($request));
+            $lines = array_values(array_filter(array_map(function ($l) {
+                $l = trim($l);
+
+                return $l === '' || preg_match('/^\d+ files? changed/', $l) ? null : '- `'.trim(strtok($l, '|')).'` '.trim((string) strtok(''));
+            }, explode("\n", $stat))));
+        }
+        $count = count($lines);
+        if ($count === 0) {
+            return ['- No files changed.', 0];
+        }
+        $shown = array_slice($lines, 0, 20);
+        if ($count > 20) {
+            $shown[] = '- … and '.($count - 20).' more. Open the run for the full list.';
+        }
+
+        return ["$count ".($count === 1 ? 'file' : 'files').":\n".implode("\n", $shown), $count];
     }
 
     /** Where "request changes" on the final card goes: the last edit step you picked, else your last picked step. */

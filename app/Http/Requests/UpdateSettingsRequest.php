@@ -29,6 +29,9 @@ class UpdateSettingsRequest extends FormRequest
             'agent_timeout' => ['sometimes', 'nullable', 'integer', 'min:60', 'max:21600'],
             'stop_grace_seconds' => ['sometimes', 'nullable', 'numeric', 'min:1', 'max:60'],
             'timezone' => ['sometimes', 'nullable', 'timezone:all'],
+            // For the suggested commit command. Git keeps < > and line breaks out of a name.
+            'commit_name' => ['sometimes', 'nullable', 'string', 'max:100', 'regex:/^[^<>\x00-\x1F]+$/'],
+            'commit_email' => ['sometimes', 'nullable', 'string', 'max:190', 'email'],
         ];
     }
 }

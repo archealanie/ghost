@@ -15,14 +15,21 @@ use Illuminate\Support\Str;
  */
 class StoryPlanner
 {
-    /** Story titles that go to the Frontend Dev; everything else goes to the Backend Dev. */
-    public const FRONTEND_HINTS = '/\b(ui|ux|vue|css|tailwind|component|page|button|layout|style|modal|form|screen|frontend)\b/i';
+    /** The agents a workflow's "developer" step can mean. */
+    public const DEVELOPERS = ['backend', 'frontend'];
 
     public function __construct(private ProjectMemory $memory) {}
 
-    public static function side(string $title): string
+    /**
+     * The only developer you picked, or null when both may work (then AgentPicker picks per story).
+     *
+     * @param  list<string>|null  $picked
+     */
+    public static function onlyDeveloper(?array $picked): ?string
     {
-        return preg_match(self::FRONTEND_HINTS, $title) ? 'frontend' : 'backend';
+        $picked = array_values(array_intersect(self::DEVELOPERS, $picked ?? []));
+
+        return count($picked) === 1 ? $picked[0] : null;
     }
 
     /**
@@ -38,7 +45,7 @@ class StoryPlanner
 
         $groups = [];
         for ($size = (int) ceil(count($stories) / $max); $size <= count($stories); $size++) {
-            $groups = $this->chunk($stories, $size);
+            $groups = $this->chunk($request, $stories, $size);
             if (count($groups) <= $max) {
                 break;
             }
@@ -90,12 +97,12 @@ class StoryPlanner
     }
 
     /** Consecutive stories, at most $size each, never mixing sides or engine/tier overrides. */
-    private function chunk(array $stories, int $size): array
+    private function chunk(WorkRequest $request, array $stories, int $size): array
     {
         $groups = [];
         $current = [];
         foreach ($stories as $story) {
-            if ($current && (count($current) >= $size || ! $this->fits($current[0], $story))) {
+            if ($current && (count($current) >= $size || ! $this->fits($request, $current[0], $story))) {
                 $groups[] = $current;
                 $current = [];
             }
@@ -108,9 +115,9 @@ class StoryPlanner
         return $groups;
     }
 
-    private function fits(array $first, array $story): bool
+    private function fits(WorkRequest $request, array $first, array $story): bool
     {
-        return self::side($first['title']) === self::side($story['title'])
+        return AgentPicker::builder($request, $first['title']) === AgentPicker::builder($request, $story['title'])
             && ($first['engine'] ?? null) === ($story['engine'] ?? null)
             && ($first['tier'] ?? null) === ($story['tier'] ?? null);
     }

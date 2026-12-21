@@ -41,7 +41,7 @@ class ProjectStats
 
     /**
      * @param  int|null  $days  null means all time
-     * @param  int|null  $requestId  whose tickets to show; default the running request, else the latest with stories
+     * @param  int|null  $requestId  whose tickets to show; default the project's current (latest) request
      */
     public function forProject(Project $project, ?int $days = null, ?int $requestId = null): array
     {
@@ -150,11 +150,16 @@ class ProjectStats
         $withStories = fn (Builder $q) => $q->where('project_id', $project->id)->whereJsonLength('state->stories', '>', 0);
         $request = $requestId
             ? WorkRequest::query()->where('project_id', $project->id)->find($requestId)
-            : (WorkRequest::query()->tap($withStories)->whereIn('status', RequestStatus::activeValues())->latest('id')->first()
-                ?? WorkRequest::query()->tap($withStories)->latest('id')->first());
+            : $this->currentRequest($project);
 
         $choices = WorkRequest::query()->tap($withStories)->latest('id')->limit(15)->get(['id', 'title', 'status', 'created_at'])
-            ->map(fn ($r) => ['id' => $r->id, 'title' => $r->title, 'status' => $r->status->value, 'created_at' => $r->created_at?->toIso8601String()])->values();
+            ->map(fn ($r) => $this->choice($r, true));
+        // The current request is always a choice, also when it has no tickets (an adjustment, or steps without planning).
+        $now = $this->currentRequest($project);
+        if ($now && ! $choices->contains('id', $now->id)) {
+            $choices->prepend($this->choice($now, false));
+        }
+        $choices = $choices->values();
 
         if (! $request) {
             return ['request' => null, 'stories' => [], 'choices' => $choices];
@@ -237,6 +242,20 @@ class ProjectStats
             'stories' => $list,
             'choices' => $choices,
         ];
+    }
+
+    /** The active request, else the latest one. A request queued behind it does not count yet. */
+    private function currentRequest(Project $project): ?WorkRequest
+    {
+        $requests = fn () => WorkRequest::query()->where('project_id', $project->id)->latest('id');
+
+        return $requests()->whereIn('status', RequestStatus::activeValues())->first()
+            ?? $requests()->where('status', '!=', RequestStatus::Waiting)->first();
+    }
+
+    private function choice(WorkRequest $r, bool $tickets): array
+    {
+        return ['id' => $r->id, 'title' => $r->title, 'status' => $r->status->value, 'tickets' => $tickets, 'created_at' => $r->created_at?->toIso8601String()];
     }
 
     private function seconds(AgentRun $run): int

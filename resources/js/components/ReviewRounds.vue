@@ -149,8 +149,9 @@ const link = computed(() => findingsLink(props.projectId));
             </div>
 
             <template v-else>
-                <ol id="review-rounds-list" style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px">
-                    <li v-for="r in visible" :key="r.id" style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--panel2)" :style="{ borderLeft: `3px solid ${r.color}` }">
+                <!-- All rounds: scroll inside the card, so a long list does not stretch the page. -->
+                <ol id="review-rounds-list" :class="showAll ? 'aiw-scroll' : ''" :tabindex="showAll ? 0 : null" style="margin: 0; list-style: none; display: flex; flex-direction: column; gap: 8px" :style="showAll ? { maxHeight: '420px', overflowY: 'auto', padding: '0 6px 24px 0' } : { padding: 0 }">
+                    <li v-for="r in visible" :key="r.id" style="flex: none; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 8px; background: var(--panel2)" :style="{ borderLeft: `3px solid ${r.color}` }">
                         <div style="display: flex; align-items: center; gap: 8px">
                             <span class="mono" style="font-size: 11px; color: var(--muted)">#{{ r.n }}</span>
                             <span style="font-size: 13px; font-weight: 600; flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ r.title }}</span>

@@ -1,58 +1,46 @@
 name: ghost
 
-x-app: &app
-  build:
-    context: .
-    dockerfile: docker/php/Dockerfile
-    args:
-      UID: ${HOST_UID:-1000}
-      GID: ${HOST_GID:-1000}
-  image: ghost-app
-  env_file: .env
-  volumes:
-    - ./:/var/www/html
-    # Upload limits for attachments (20 MB files).
-    - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/zz-uploads.ini:ro
-    # Same path as on the host, so scan/onboard (app) and jobs (horizon) see project folders.
-    - ${GHOST_PROJECTS_ROOT:-./projects}:${GHOST_PROJECTS_ROOT_IN_CONTAINER:-/projects}
-    # Playground for test projects, outside your projects folder (GHOST_PLAYGROUND_ROOT).
-    - ${GHOST_PLAYGROUND_ROOT:-./storage/app/playground}:${GHOST_PLAYGROUND_ROOT_IN_CONTAINER:-/playground}
-  depends_on:
-    mysql:
-      condition: service_healthy
-    redis:
-      condition: service_started
-
+# Four containers: app, worker, mysql, redis.
 services:
+  # Web (nginx + php-fpm), Horizon, Reverb and the scheduler, kept running by supervisor
+  # (docker/app/supervisord.conf).
   app:
-    <<: *app
     container_name: ghost-app
-
-  nginx:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+      args:
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+    image: ghost-app
+    init: true
+    env_file: .env
+    command: supervisord -c /var/www/html/docker/app/supervisord.conf
+    # Horizon gets time to finish the job it is on.
+    stop_grace_period: 75s
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:80"
-    volumes:
-      - ./:/var/www/html:ro
-      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-    depends_on:
-      - app
-
-  horizon:
-    <<: *app
-    command: php artisan horizon
-
-  reverb:
-    <<: *app
-    command: php artisan reverb:start --host=0.0.0.0 --port=8081
-    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
       - "127.0.0.1:${REVERB_HOST_PORT:-8081}:8081"
+    networks:
+      default:
+        # REVERB_HOST=reverb in .env keeps working.
+        aliases: [reverb]
+    volumes:
+      - ./:/var/www/html
+      # Upload limits for attachments (20 MB files).
+      - ./docker/php/uploads.ini:/usr/local/etc/php/conf.d/zz-uploads.ini:ro
+      # Same path as on the host, so scan/onboard and jobs see project folders.
+      - ${GHOST_PROJECTS_ROOT:-./projects}:${GHOST_PROJECTS_ROOT_IN_CONTAINER:-/projects}
+      # Playground for test projects, outside your projects folder (GHOST_PLAYGROUND_ROOT).
+      - ${GHOST_PLAYGROUND_ROOT:-./storage/app/playground}:${GHOST_PLAYGROUND_ROOT_IN_CONTAINER:-/playground}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
-  scheduler:
-    <<: *app
-    command: php artisan schedule:work
-
-  # Runs agent jobs: holds the official claude / codex / gemini CLIs.
+  # Runs agent jobs and CLI sign-ins, as two separate processes (docker/worker/supervisord.conf).
+  # Holds the official claude / codex / gemini CLIs, and Node for building the frontend.
   # Logins persist on named volumes; projects are bind-mounted at the same path as on the host.
   worker:
     build:
@@ -68,11 +56,15 @@ services:
     environment:
       # Keep all of Claude's login state (including .claude.json) on the claude-login volume.
       CLAUDE_CONFIG_DIR: /home/ghost/.claude
-    command: php artisan queue:work redis --queue=agents --timeout=0 --sleep=1
-    # Come back after queue:restart (code reload) or a crash; agent jobs live only in this worker.
+    command: supervisord -c /var/www/html/docker/worker/supervisord.conf
     restart: unless-stopped
+    # DevOps runs Docker (config ghost.agent_docker): the host's socket, and its group so the ghost user may use it.
+    # Find the group id with: stat -c %g /var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-999}"
     volumes:
       - ./:/var/www/html
+      - /var/run/docker.sock:/run/ghost/docker.sock
       - claude-login:/home/ghost/.claude
       - codex-login:/home/ghost/.codex
       - gemini-login:/home/ghost/.gemini
@@ -83,37 +75,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
-
-  # Signs the CLIs in from the Engines screen and checks their sign-in. Same image and login volumes
-  # as the worker, but never runs agent jobs, so a sign-in never waits behind a long run.
-  engine-auth:
-    image: ghost-worker
-    init: true
-    env_file: .env
-    environment:
-      CLAUDE_CONFIG_DIR: /home/ghost/.claude
-    command: php artisan queue:work redis --queue=${GHOST_AUTH_QUEUE:-engine-auth} --sleep=1
-    restart: unless-stopped
-    volumes:
-      - ./:/var/www/html
-      - claude-login:/home/ghost/.claude
-      - codex-login:/home/ghost/.codex
-      - gemini-login:/home/ghost/.gemini
-    depends_on:
-      worker:
-        condition: service_started
-      redis:
-        condition: service_started
-
-  vite:
-    image: node:22-alpine
-    working_dir: /var/www/html
-    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
-    ports:
-      - "127.0.0.1:${VITE_PORT:-5173}:5173"
-    volumes:
-      - ./:/var/www/html
-    profiles: ["dev"]
 
   mysql:
     image: mysql:8.4

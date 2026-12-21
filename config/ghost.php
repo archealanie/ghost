@@ -9,6 +9,11 @@ return [
     // Time zone for every time Ghost shows you (UI, memory notes). Storage stays UTC.
     'timezone' => env('GHOST_TIMEZONE', 'Asia/Manila'),
 
+    // Who the suggested commit command commits as. Empty = the name and email in your own git config.
+    // Ghost never commits: this only goes into the command you copy.
+    'commit_name' => (string) env('GHOST_COMMIT_NAME', ''),
+    'commit_email' => (string) env('GHOST_COMMIT_EMAIL', ''),
+
     // Folders Ghost may onboard. A project path must sit under one of these.
     // Live updates bigger than this are shortened (Reverb refuses messages over its 10 KB default).
     'broadcast_max_bytes' => (int) env('GHOST_BROADCAST_MAX_BYTES', 8000),
@@ -28,7 +33,19 @@ return [
         'enabled' => (bool) env('GHOST_AGENT_JAIL', true),
         'binary' => env('GHOST_JAIL_BINARY', 'ghost-jail'),
         'read_write' => ['~', '/tmp', '/var/tmp', '/dev'],
-        'read_only' => ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/opt', '/proc', '/sys', '/run'],
+        'read_only' => ['/usr', '/bin', '/sbin', '/lib', '/lib32', '/lib64', '/libx32', '/etc', '/opt', '/proc', '/sys', '/run',
+            // Ghost's defaults for Gemini CLI (no secrets there).
+            resource_path('gemini')],
+    ],
+
+    // DevOps may run Docker: the host's socket is mounted in the worker (docker-compose.yml), and only these
+    // agents' edit steps get DOCKER_HOST for it. Docker access is root-equal on the host: ghost-bash-guard
+    // refuses privileged containers, host mounts outside the project, prunes and Ghost's own containers
+    // (Claude only; Codex and Gemini have no guard). Off, or no socket: agents give you the commands instead.
+    'agent_docker' => [
+        'enabled' => (bool) env('GHOST_AGENT_DOCKER', true),
+        'socket' => env('GHOST_DOCKER_SOCKET', '/run/ghost/docker.sock'),
+        'agents' => ['devops'],
     ],
 
     // Claude's shell commands go through ghost-bash-guard first: no root, no remote machines, no Docker,
@@ -37,7 +54,7 @@ return [
 
     'agent_queue' => env('GHOST_AGENT_QUEUE', 'agents'),
 
-    // CLI sign-ins and sign-in checks run here (engine-auth container), never behind an agent run.
+    // CLI sign-ins and sign-in checks run here (the worker's engine-auth process), never behind an agent run.
     'auth_queue' => env('GHOST_AUTH_QUEUE', 'engine-auth'),
 
     // Failing checks climb a fixed ladder per story (WorkflowRunner::climb): retry one tier up, another
@@ -52,7 +69,21 @@ return [
     // Cached re-reads (prompt cache hits) count at this weight in budgets and cost: they are billed at about 10%.
     'cached_token_weight' => (float) env('GHOST_CACHED_TOKEN_WEIGHT', 0.1),
 
-    // Shared skill library: skills you can add to any project (Tuning > Skills > Library).
+    // The first fix round continues the developer's own Claude session instead of starting cold. Only when it
+    // pays off: same agent, engine and model (the prompt cache is per model), a conversation of at most
+    // `max_context` tokens (it is re-read every turn), and the last round ended within `within_minutes`
+    // (the cache lasts 1 hour on a subscription; use 4 with an API key, where it lasts 5 minutes).
+    'resume' => [
+        'enabled' => (bool) env('GHOST_RESUME_FIXES', true),
+        'max_context' => (int) env('GHOST_RESUME_MAX_CONTEXT', 60000),
+        'within_minutes' => (int) env('GHOST_RESUME_WITHIN_MINUTES', 50),
+    ],
+
+    // New projects: the most services (containers) a project's Docker Compose stack may have. Agents are told,
+    // and Ghost sends an edit step back (twice at most) when the compose file has more. 0 = no limit.
+    'max_containers' => (int) env('GHOST_MAX_CONTAINERS', 4),
+
+    // The agents' skills, one folder each, used in every project (Agents > Skills).
     'skill_library' => env('GHOST_SKILL_LIBRARY', storage_path('app/skill-library')),
 
     'default_budget_tokens' => (int) env('GHOST_DEFAULT_BUDGET_TOKENS', 800000),

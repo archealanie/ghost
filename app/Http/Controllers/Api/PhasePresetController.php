@@ -19,14 +19,14 @@ class PhasePresetController extends Controller
 
     public function store(StorePhasePresetRequest $request, PhasePresets $presets): JsonResponse
     {
-        $presets->create(trim($request->validated('label')), $request->validated('steps'));
+        $presets->create(trim($request->validated('label')), $request->validated('steps'), $request->validated('developers'));
 
         return response()->json(['data' => $presets->list()], 201);
     }
 
     public function update(UpdatePhasePresetRequest $request, PhasePreset $phasePreset, PhasePresets $presets): JsonResponse
     {
-        $presets->update($phasePreset, $request->has('label') ? trim($request->validated('label')) : null, $request->validated('steps'));
+        $presets->update($phasePreset, $request->has('label') ? trim($request->validated('label')) : null, $request->validated('steps'), $request->validated('developers'));
 
         return response()->json(['data' => $presets->list()]);
     }

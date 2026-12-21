@@ -34,12 +34,14 @@ abstract class WorkflowTestCase extends TestCase
         $this->dir = sys_get_temp_dir().'/ghost-wf-'.uniqid();
         File::ensureDirectoryExists($this->dir.'/.aiw/runs');
         File::put($this->dir.'/.aiw/project-context.md', '# ctx');
+        config(['ghost.skill_library' => $this->dir.'-skills']); // never your real skills
         $this->project = Project::create(['name' => 'demo', 'path' => $this->dir, 'kind' => 'brownfield']);
     }
 
     protected function tearDown(): void
     {
         File::deleteDirectory($this->dir);
+        File::deleteDirectory($this->dir.'-skills');
         parent::tearDown();
     }
 
@@ -50,7 +52,7 @@ abstract class WorkflowTestCase extends TestCase
      *
      * @param  array<string, list<string>>  $outputs
      */
-    /** @param  callable|null  $stream  (step, bin) => raw CLI output to use instead of a successful stream, or null */
+    /** @param  callable|null  $stream  (step, bin) => raw CLI output of a failed call, [output, exit code], or null for a successful stream */
     protected function fakeAgents(array $outputs = [], ?callable $sideEffect = null, bool $realGit = false, ?callable $stream = null): void
     {
         $defaults = [
@@ -85,7 +87,7 @@ abstract class WorkflowTestCase extends TestCase
                 $sideEffect($step, $bin, $cmd);
             }
             if ($stream && ($raw = $stream($step, $bin)) !== null) {
-                return Process::result($raw, '', 1);
+                return is_array($raw) ? Process::result($raw[0], '', $raw[1]) : Process::result($raw, '', 1);
             }
             $outputs[$step] ??= [];
             $text = array_shift($outputs[$step]) ?? $defaults[$step] ?? "Done with $step.";

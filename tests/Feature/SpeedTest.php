@@ -31,6 +31,28 @@ class SpeedTest extends WorkflowTestCase
         $this->assertLessThan($runs->sum('tokens_in') + $runs->sum('tokens_out'), $request->tokensUsed());
     }
 
+    public function test_the_run_report_lists_tokens_per_agent_run_and_in_total(): void
+    {
+        $this->fakeAgents();
+        $id = $this->postJson("/api/projects/{$this->project->id}/requests", ['body' => 'Rename the Foo label to Bar', 'type' => 'adjustment'])->json('data.id');
+        $this->approve('plan');
+        $this->approve('handoff');
+
+        $runs = WorkRequest::find($id)->runs()->orderBy('id')->get();
+        $report = File::get($this->dir."/.aiw/runs/$id/summary.md");
+        $this->assertGreaterThan(1, $runs->count());
+        foreach ($runs as $run) {
+            $this->assertMatchesRegularExpression("/^\| #{$run->id} \| {$run->step} \|.*\| {$run->tokens_in} \| {$run->tokens_cached} \| {$run->tokens_out} \|$/m", $report);
+        }
+        // The Runs page shows the same numbers from the API.
+        $response = $this->getJson("/api/requests/$id")->assertOk()
+            ->assertJsonPath('data.runs.0.tokens_in', $runs[0]->tokens_in)
+            ->assertJsonPath('data.runs.0.tokens_cached', $runs[0]->tokens_cached)
+            ->assertJsonPath('data.runs.0.tokens_out', $runs[0]->tokens_out);
+        $this->assertSame($runs->pluck('id')->all(), array_column($response->json('data.runs'), 'id'));
+        $this->assertStringContainsString('| **Total** | | | | | **'.number_format($runs->sum('tokens_in')).'** | **'.number_format($runs->sum('tokens_cached')).'** | **'.number_format($runs->sum('tokens_out')).'** |', $report);
+    }
+
     public function test_questions_are_recognised_but_requests_for_changes_are_not(): void
     {
         $c = app(RequestClassifier::class);

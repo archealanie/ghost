@@ -7,6 +7,9 @@ use Illuminate\Support\Str;
 /** Drives `claude -p` with stream-json output. */
 class ClaudeEngine extends CliEngine implements CliLogin
 {
+    /** Size of the conversation at the last turn: what a resumed session carries along. */
+    private int $context = 0;
+
     public function key(): string
     {
         return 'claude';
@@ -80,6 +83,7 @@ class ClaudeEngine extends CliEngine implements CliLogin
         switch ($line['type'] ?? null) {
             case 'system':
                 if (($line['subtype'] ?? null) === 'init') {
+                    $this->context = 0;
                     $this->sessionId = $line['session_id'] ?? $this->sessionId;
                     $this->model = $line['model'] ?? $this->model;
                     $events[] = ['status', ['text' => 'Session started', 'model' => $line['model'] ?? null]];
@@ -87,6 +91,12 @@ class ClaudeEngine extends CliEngine implements CliLogin
                 break;
 
             case 'assistant':
+                // Subagents have their own conversation; only the main one is resumed.
+                if (empty($line['parent_tool_use_id']) && isset($line['message']['usage'])) {
+                    $u = $line['message']['usage'];
+                    $this->context = (int) (($u['input_tokens'] ?? 0) + ($u['cache_read_input_tokens'] ?? 0)
+                        + ($u['cache_creation_input_tokens'] ?? 0) + ($u['output_tokens'] ?? 0));
+                }
                 foreach ($line['message']['content'] ?? [] as $block) {
                     if (($block['type'] ?? null) === 'text' && trim($block['text'] ?? '') !== '') {
                         $events[] = ['message', ['text' => $block['text']]];
@@ -123,7 +133,7 @@ class ClaudeEngine extends CliEngine implements CliLogin
                     $this->reportedFailure = true;
                     $this->error = Str::limit((string) ($line['result'] ?? $line['subtype'] ?? 'error'), 2000);
                 }
-                $events[] = ['usage', ['tokens_in' => $this->tokensIn, 'tokens_out' => $this->tokensOut]];
+                $events[] = ['usage', ['tokens_in' => $this->tokensIn, 'tokens_out' => $this->tokensOut, 'context' => $this->context]];
                 break;
         }
 

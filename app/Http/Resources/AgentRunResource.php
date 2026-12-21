@@ -29,6 +29,7 @@ class AgentRunResource extends JsonResource
             'findings' => $this->findings,
             'output' => $this->output,
             'tokens_in' => $this->tokens_in,
+            'tokens_cached' => $this->tokens_cached,
             'tokens_out' => $this->tokens_out,
             'started_at' => $this->started_at?->toIso8601String(),
             'finished_at' => $this->finished_at?->toIso8601String(),

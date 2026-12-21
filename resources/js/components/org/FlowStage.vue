@@ -33,6 +33,13 @@ const OUTPUTS = [
 const RESULT = ['Result', 'M20 6L9 17l-5-5'];
 const OUT_MAP = [[0, 1], [1, 0], [2, 2], [2, 3], [3, 4]]; // phase index -> output index
 
+// The drawing is laid out on a 1000 x 430 board. The stage grows with the card, so every vertical
+// position and the phase rows are a share of the board's height: boxes and wires stretch together.
+const BOARD = 430;
+const py = (y, of = BOARD) => `${(y / of) * 100}%`;
+const HEAD = 26; // phase title
+const ROW = 20; // one agent
+
 const rowY = {};
 PHASES.forEach((p) => p.keys.forEach((k, i) => (rowY[k] = p.top + 36 + 20 * i)));
 
@@ -52,7 +59,8 @@ const wires = computed(() => {
     return w;
 });
 
-const LIVE = (s) => s && s !== 'idle' && s !== 'done';
+// Lights an agent and its phase: working, waiting on you or failed. Skipped agents will not run, so they stay dark.
+const LIVE = (s) => Boolean(s) && !['idle', 'done', 'skipped'].includes(s);
 
 const phases = computed(() =>
     PHASES.map((p) => {
@@ -64,7 +72,7 @@ const phases = computed(() =>
             countColor: active ? 'var(--green)' : 'var(--muted)',
             border: lit ? p.color : 'var(--border)',
             glow: lit ? `0 0 0 1px ${p.color}, 0 0 28px color-mix(in srgb, ${p.color} 30%, transparent)` : 'none',
-            h: 26 + 20 * p.keys.length + 8,
+            h: HEAD + ROW * p.keys.length + 8,
             rows: p.keys.map((k) => {
                 const s = props.status[k] ?? 'idle';
                 const c = tone(s);
@@ -94,7 +102,7 @@ const outputs = computed(() =>
         else if (id === 'pr') label = 'PR suggestions';
         const state = props.outputs[id] ?? 'Pending';
         const color = { Ready: 'var(--green)', 'In progress': 'var(--info)', Failed: 'var(--red)' }[state] ?? 'var(--muted)';
-        return { id, label, d, top: `${y}px`, state, color, border: state === 'Ready' ? 'color-mix(in srgb, var(--green) 50%, var(--border))' : 'var(--border)' };
+        return { id, label, d, top: py(y), state, color, border: state === 'Ready' ? 'color-mix(in srgb, var(--green) 50%, var(--border))' : 'var(--border)' };
     }),
 );
 
@@ -185,17 +193,17 @@ const packet = computed(() => {
         const ek = progress.value - k * 0.014;
         if (ek <= 0) break;
         const [cx, cy] = bez(f, ek);
-        comet.push({ left: `${cx / 10}%`, top: `${cy}px`, size: `${Math.max(2, 6 - k * 0.6).toFixed(1)}px`, op: (0.7 - k * 0.1).toFixed(2), color: k % 3 === 0 ? '#F472B6' : k % 2 === 0 ? '#38BDF8' : f.color });
+        comet.push({ left: `${cx / 10}%`, top: py(cy), size: `${Math.max(2, 6 - k * 0.6).toFixed(1)}px`, op: (0.7 - k * 0.1).toFixed(2), color: k % 3 === 0 ? '#F472B6' : k % 2 === 0 ? '#38BDF8' : f.color });
     }
-    return { left: `${x / 10}%`, top: `${y}px`, label: f.label, color: f.color, d: f.d, dash: `${progress.value.toFixed(3)} 1`, comet };
+    return { left: `${x / 10}%`, top: py(y), label: f.label, color: f.color, d: f.d, dash: `${progress.value.toFixed(3)} 1`, comet };
 });
 
 const trailOps = [0.6, 0.35, 0.18];
 </script>
 
 <template>
-    <div class="orgwrap" style="margin: 0 12px 12px; border-radius: 12px">
-        <div class="stage" style="position: relative; height: 430px; border-radius: 12px; overflow: hidden">
+    <div class="orgwrap" style="margin: 0 12px 12px; border-radius: 12px; flex: 1 1 auto; display: flex; flex-direction: column">
+        <div class="stage" style="position: relative; flex: 1 1 var(--stage-h); min-height: var(--stage-h); border-radius: 12px; overflow: hidden">
             <svg viewBox="0 0 1000 430" preserveAspectRatio="none" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%">
                 <path v-for="(w, i) in wires" :key="`w${i}`" :d="w.d" fill="none" :stroke="w.color" :stroke-opacity="w.op" stroke-width="1.6" vector-effect="non-scaling-stroke" />
                 <path v-for="(t, i) in trails" :key="`t${i}`" :d="t.d" fill="none" :stroke="t.color" :stroke-opacity="trailOps[i]" stroke-width="2.2" vector-effect="non-scaling-stroke" />
@@ -213,13 +221,13 @@ const trailOps = [0.6, 0.35, 0.18];
             <div
                 v-for="[id, label, y, d] in SOURCES"
                 :key="id"
-                :style="{ position: 'absolute', left: '1.5%', width: '17.5%', top: `${y}px`, transform: 'translateY(-50%)', height: '38px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: '8px', padding: '0 10px', borderRadius: '9px', background: 'color-mix(in srgb, var(--panel) 85%, transparent)', border: `1px solid ${id === 'you' && youLit ? 'var(--accent)' : 'var(--border)'}` }"
+                :style="{ position: 'absolute', left: '1.5%', width: '17.5%', top: py(y), transform: 'translateY(-50%)', height: '38px', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: '8px', padding: '0 10px', borderRadius: '9px', background: 'color-mix(in srgb, var(--panel) 85%, transparent)', border: `1px solid ${id === 'you' && youLit ? 'var(--accent)' : 'var(--border)'}` }"
             >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path :d="d" /></svg>
                 <div style="font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0">{{ label }}</div>
             </div>
 
-            <div style="position: absolute; left: 33%; top: 216px; transform: translate(-50%, -50%); width: clamp(96px, 16cqw, 150px); height: clamp(96px, 16cqw, 150px)">
+            <div style="position: absolute; transform: translate(-50%, -50%); width: clamp(96px, 16cqw, 150px); height: clamp(96px, 16cqw, 150px)" :style="{ left: '33%', top: py(216) }">
                 <div class="spin" style="position: absolute; inset: -14px; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent)" />
                 <div class="hub" style="position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; border: 2px solid var(--accent); background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--accent) 34%, var(--panel)), var(--panel) 72%); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 4px; padding: 18px; box-sizing: border-box">
                     <div style="font-size: 17px; font-weight: 800; letter-spacing: .12em">GHOST</div>
@@ -230,9 +238,9 @@ const trailOps = [0.6, 0.35, 0.18];
             <div
                 v-for="ph in phases"
                 :key="ph.name"
-                :style="{ position: 'absolute', left: '47%', width: '25%', top: `${ph.top}px`, height: `${ph.h}px`, boxSizing: 'border-box', borderRadius: '12px', background: 'color-mix(in srgb, var(--panel) 88%, transparent)', border: `1px solid ${ph.border}`, boxShadow: ph.glow, padding: '0 12px' }"
+                :style="{ position: 'absolute', left: '47%', width: '25%', top: py(ph.top), height: py(ph.h), boxSizing: 'border-box', borderRadius: '12px', background: 'color-mix(in srgb, var(--panel) 88%, transparent)', border: `1px solid ${ph.border}`, boxShadow: ph.glow, padding: '0 12px' }"
             >
-                <div style="height: 26px; display: flex; align-items: center; justify-content: space-between; gap: 8px">
+                <div :style="{ height: py(HEAD, ph.h), display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }">
                     <span :style="{ fontSize: '12px', fontWeight: 800, letterSpacing: '.1em', color: ph.color }">{{ ph.name }}</span>
                     <span :style="{ fontSize: '11px', fontWeight: 600, color: ph.countColor }">{{ ph.count }}</span>
                 </div>
@@ -241,7 +249,7 @@ const trailOps = [0.6, 0.35, 0.18];
                     :key="r.key"
                     type="button"
                     :aria-label="r.aria"
-                    :style="{ font: 'inherit', color: 'var(--text)', background: r.bg, opacity: r.opacity, border: 0, borderRadius: '6px', width: '100%', height: '20px', padding: '0 6px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', textAlign: 'left' }"
+                    :style="{ font: 'inherit', color: 'var(--text)', background: r.bg, opacity: r.opacity, border: 0, borderRadius: '6px', width: '100%', height: py(ROW, ph.h), padding: '0 6px', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', textAlign: 'left' }"
                     @click="emit('pick', r.key)"
                 >
                     <span :class="r.live ? 'sled' : ''" :style="{ width: '8px', height: '8px', borderRadius: '50%', flex: 'none', background: r.color, boxShadow: r.ledGlow }" />

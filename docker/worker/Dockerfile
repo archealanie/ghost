@@ -16,6 +16,11 @@ RUN npm install -g @anthropic-ai/claude-code @openai/codex @google/gemini-cli
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
+# Docker CLI and Compose for DevOps (config ghost.agent_docker). The host's socket is mounted at
+# /run/ghost/docker.sock, off the default path, and only DevOps' edit steps get DOCKER_HOST for it.
+COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
 # Git shim ahead of /usr/bin/git on PATH: agent CLIs (GHOST_AGENT=1) cannot commit, branch, reset or push.
 COPY docker/worker/bin/git /usr/local/bin/git
 RUN chmod 0755 /usr/local/bin/git
@@ -25,6 +30,9 @@ RUN chmod 0755 /usr/local/bin/git
 RUN command -v python3 >/dev/null || (apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*)
 COPY docker/worker/bin/ghost-jail docker/worker/bin/ghost-bash-guard /usr/local/bin/
 RUN chmod 0755 /usr/local/bin/ghost-jail /usr/local/bin/ghost-bash-guard
+
+# Runs the two queue workers (docker/worker/supervisord.conf).
+RUN apt-get update && apt-get install -y --no-install-recommends supervisor && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -g ${GID} ghost && useradd -u ${UID} -g ${GID} -m -s /bin/bash ghost \
     && mkdir -p /home/ghost/.claude /home/ghost/.codex /home/ghost/.gemini \

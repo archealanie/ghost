@@ -48,8 +48,9 @@ class WorkRequestResource extends JsonResource
             'attachments' => $this->attachments ?? [],
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
-            'runs' => AgentRunResource::collection($this->whenLoaded('runs')),
-            'approvals' => ApprovalResource::collection($this->whenLoaded('approvals')),
+            // Oldest first: the pages read the last one as the latest attempt.
+            'runs' => AgentRunResource::collection($this->whenLoaded('runs', fn () => $this->runs->sortBy('id')->values())),
+            'approvals' => ApprovalResource::collection($this->whenLoaded('approvals', fn () => $this->approvals->sortBy('id')->values())),
         ];
     }
 }

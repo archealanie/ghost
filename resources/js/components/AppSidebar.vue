@@ -59,8 +59,7 @@ watch(() => currentRequest.value?.status, () => store.loadRunning());
 const NAV = [
     { to: '/', label: 'Organization', d: 'M12 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6M5 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4M19 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4M12 9v4M12 13l-6 4M12 13l6 4', live: true },
     { to: '/projects', label: 'Projects', d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' },
-    { to: '/workflow', label: 'Workflow', d: 'M4 5h5v5H4zM15 14h5v5h-5zM9 7.5h3a2 2 0 0 1 2 2V14', badge: true },
-    { to: '/activity', label: 'Live activity', d: 'M3 12h4l3-7 4 14 3-7h4' },
+    { to: '/activity', label: 'Live activity', d: 'M3 12h4l3-7 4 14 3-7h4', badge: true },
     { to: '/runs', label: 'Runs', d: 'M4 6h16M4 12h16M4 18h10' },
     { group: 'Setup', to: '/agents', label: 'Agents', d: 'M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M20 19v-1a3 3 0 0 0-2-2.8M17 5.3a3 3 0 0 1 0 5.4' },
     { to: '/tuning', label: 'Tuning', d: 'M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4' },

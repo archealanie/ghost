@@ -71,16 +71,14 @@ const save = () => run(() => api.patch(`/agents/${props.agent.id}`, { name: name
 
 if (!store.engineList.length) store.loadMeta?.();
 
-// Skills of the current project: ticking one saves at once (it lives in the project's .aiw/skills/).
-if (store.projectId && store.skillsProject !== store.projectId) store.loadSkills(store.projectId).catch(() => {});
-const projectSkills = computed(() => (store.skillsProject === store.projectId ? store.skills : []));
+// The agents' skills, shared by every project (the Agents page loads them): ticking one saves at once.
 const skillBusy = ref('');
 const skillError = ref('');
 async function toggleSkill(skill, on) {
     skillBusy.value = skill.slug;
     skillError.value = '';
     try {
-        await store.assignSkill(store.projectId, skill.slug, props.agent.key, on);
+        await store.assignSkill(skill.slug, props.agent.key, on);
     } catch (e) {
         skillError.value = e.message;
     } finally {
@@ -149,19 +147,16 @@ function restore() {
                     </template>
                 </fieldset>
                 <fieldset style="margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; gap: 8px">
-                    <legend style="padding: 0 6px; font-size: 12px; color: var(--muted)">Skills{{ store.project?.name ? ` in ${store.project.name}` : '' }}</legend>
-                    <p v-if="!store.projectId" style="margin: 0; font-size: 12px; color: var(--muted)">Pick a project first: skills belong to a project.</p>
-                    <template v-else>
-                        <div v-if="projectSkills.length" style="display: flex; flex-direction: column; gap: 2px">
-                            <label v-for="sk in projectSkills" :key="sk.slug" style="display: flex; gap: 10px; align-items: center; font-size: 13px; min-height: 30px; cursor: pointer" :style="{ opacity: sk.enabled ? 1 : 0.55 }">
-                                <input type="checkbox" :checked="sk.agents.includes(agent.key)" :disabled="skillBusy === sk.slug" style="width: 16px; height: 16px; padding: 0; flex: none" @change="toggleSkill(sk, $event.target.checked)" />
-                                <span style="min-width: 0"><strong>{{ sk.name }}</strong><span v-if="!sk.enabled" style="color: var(--muted)"> · off</span></span>
-                            </label>
-                        </div>
-                        <p v-else style="margin: 0; font-size: 12px; color: var(--muted)">No skills in this project yet.</p>
-                        <p v-if="skillError" role="alert" style="margin: 0; color: var(--red); font-size: 12px">{{ skillError }}</p>
-                        <span style="font-size: 12px; color: var(--muted)">Ticks save at once. <RouterLink to="/tuning" @click="emit('close')">Write or edit skills in Tuning</RouterLink></span>
-                    </template>
+                    <legend style="padding: 0 6px; font-size: 12px; color: var(--muted)">Skills, used in every project</legend>
+                    <div v-if="store.skills.length" style="display: flex; flex-direction: column; gap: 2px">
+                        <label v-for="sk in store.skills" :key="sk.slug" style="display: flex; gap: 10px; align-items: center; font-size: 13px; min-height: 30px; cursor: pointer" :style="{ opacity: sk.enabled ? 1 : 0.55 }">
+                            <input type="checkbox" :checked="sk.agents.includes(agent.key)" :disabled="skillBusy === sk.slug" style="width: 16px; height: 16px; padding: 0; flex: none" @change="toggleSkill(sk, $event.target.checked)" />
+                            <span style="min-width: 0"><strong>{{ sk.name }}</strong><span v-if="!sk.enabled" style="color: var(--muted)"> · off</span></span>
+                        </label>
+                    </div>
+                    <p v-else style="margin: 0; font-size: 12px; color: var(--muted)">No skills yet.</p>
+                    <p v-if="skillError" role="alert" style="margin: 0; color: var(--red); font-size: 12px">{{ skillError }}</p>
+                    <span style="font-size: 12px; color: var(--muted)">Ticks save at once. <RouterLink :to="{ path: '/agents', query: { tab: 'skills' } }" @click="emit('close')">Write or edit skills</RouterLink></span>
                 </fieldset>
                 <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted)">
                     <span style="display: flex; justify-content: space-between"><span>Instructions</span><span class="mono">{{ instructions.length }} / 20000</span></span>

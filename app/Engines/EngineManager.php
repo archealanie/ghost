@@ -78,6 +78,7 @@ class EngineManager
 
     /**
      * "resets 12:40pm (UTC)", "resets 3pm", "resets at 14:05 (Asia/Manila)": the next such time.
+     * With a date (weekly limits): "resets Dec 23, 3pm (UTC)".
      * Codex: "try again at Jan 12th, 2027 4:01 PM" (worker clock, UTC) or "try again in 2 days 3 hours 5 minutes".
      * Never more than 31 days ahead (Codex free plans reset monthly).
      */
@@ -103,6 +104,17 @@ class EngineManager
                 return null;
             }
         }
+        if (preg_match('/resets?\s+(?:on\s+)?([A-Z][a-z]{2,8}\.?\s+\d{1,2})(?:st|nd|rd|th)?(?:,|\s+at)?\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})(?:\s*\(([^)]+)\))?/i', $message, $m)) {
+            try {
+                $tz = trim($m[3] ?? '') ?: config('ghost.timezone', 'UTC');
+                $at = CarbonImmutable::parse("{$m[1]} ".CarbonImmutable::now($tz)->year." {$m[2]}", $tz);
+
+                // Said in December about January.
+                return $this->capReset(($at->lt(CarbonImmutable::now()->subMonth()) ? $at->addYear() : $at)->utc());
+            } catch (Throwable) {
+                return null;
+            }
+        }
         if (! preg_match('/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([^)]+)\))?/i', $message, $m)) {
             return null;
         }
@@ -116,6 +128,10 @@ class EngineManager
                 $hour = 0;
             }
             $at = CarbonImmutable::now($tz)->setTime($hour, (int) ($m[2] ?? 0));
+            if ($at->gt(CarbonImmutable::now()->subMinutes(5)) && $at->isPast()) {
+                // It reset just now, not tomorrow at this time.
+                return CarbonImmutable::now()->addMinute()->utc();
+            }
             if ($at->isPast()) {
                 $at = $at->addDay();
             }

@@ -6,9 +6,10 @@ import { useRouter } from 'vue-router';
 import { useDashboardStore } from '../stores/dashboard';
 import { STOP_PATTERN } from '../lib/git';
 import PillSelect from './PillSelect.vue';
-import { STEP_LABELS } from '../lib/agents';
+import { AGENT_NAMES, STEP_LABELS } from '../lib/agents';
 
-const props = defineProps({ id: { type: String, default: 'ask' } });
+// questionsOnly: show only Ghost's open questions here (the page shows its other notes in the live stream).
+const props = defineProps({ id: { type: String, default: 'ask' }, questionsOnly: { type: Boolean, default: false } });
 
 const store = useDashboardStore();
 const { projects, projectId, project, isBusy, currentRequest, phasePresets, waiting } = storeToRefs(store);
@@ -61,6 +62,7 @@ const TYPES = [
     { value: 'adjustment', label: 'Adjustment', hint: 'A small change to existing behaviour' },
     { value: 'bugfix', label: 'Bugfix', hint: 'Reproduce, fix and verify a bug' },
     { value: 'question', label: 'Question', hint: 'Just an answer: one agent, no code changes' },
+    { value: 'setup', label: 'Local environment', hint: 'DevOps starts the project with Docker, installs, migrates and reports' },
     { value: 'new_project', label: 'New project', hint: 'Start a new app from a brief' },
 ];
 const PRESET_HINTS = {
@@ -74,7 +76,7 @@ const PRESET_HINTS = {
 };
 const stepsText = (steps) => (steps ?? []).map((s) => STEP_LABELS[s] ?? s).join(' → ');
 const presetOptions = computed(() =>
-    presets.value.map((p) => ({ value: p.key, label: p.label, hint: p.saved ? `Saved · ${stepsText(p.steps)}` : (PRESET_HINTS[p.key] ?? stepsText(p.steps)) })),
+    presets.value.map((p) => ({ value: p.key, label: p.label, hint: p.saved ? `Saved · ${stepsText(p.steps)}${p.developers?.length === 1 ? ` · ${AGENT_NAMES[p.developers[0]]} only` : ''}` : (PRESET_HINTS[p.key] ?? stepsText(p.steps)) })),
 );
 // An option you deleted is no longer offered: fall back to the full cycle.
 watch(presets, (list) => {
@@ -99,7 +101,7 @@ async function guarded(fn) {
     }
 }
 
-const TYPE_NAMES = { new_project: 'New project', feature: 'Feature', adjustment: 'Adjustment', bugfix: 'Bugfix', question: 'Question', onboarding: 'Onboarding' };
+const TYPE_NAMES = { new_project: 'New project', feature: 'Feature', adjustment: 'Adjustment', bugfix: 'Bugfix', question: 'Question', setup: 'Local environment', onboarding: 'Onboarding' };
 
 /** Start a new request with this text (Ghost said it is new, or you chose that). */
 async function startNew(text) {
@@ -165,8 +167,14 @@ const otherText = ref('');
 
 // Keep the newest line in view.
 const threadEl = ref(null);
+// The input is docked at the bottom of the window, so the chat stays small: the last message, or all on request.
+const allChat = ref(false);
+const chatShown = computed(() => {
+    if (props.questionsOnly) return store.thread.filter((m) => m.choices).slice(-1);
+    return allChat.value ? store.thread : store.thread.slice(-1);
+});
 watch(
-    () => store.thread.length,
+    () => [store.thread.length, allChat.value],
     async () => {
         await nextTick();
         if (threadEl.value) threadEl.value.scrollTop = threadEl.value.scrollHeight;
@@ -261,17 +269,16 @@ const focused = ref(false);
 
 // The bar grows with what you type, up to a limit, then scrolls.
 const box = ref(null);
-const MAX_HEIGHT = 280;
 function grow() {
     const el = box.value;
     if (!el) return;
+    const MAX_HEIGHT = Math.min(280, Math.round(window.innerHeight * 0.3)); // docked: leave room for the page
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`;
     el.style.overflowY = el.scrollHeight > MAX_HEIGHT ? 'auto' : 'hidden';
 }
 watch(ask, () => nextTick(grow));
 
-const presetLabel = computed(() => presets.value.find((p) => p.key === preset.value)?.label ?? 'Full cycle');
 // The bar keeps the accent while a run is going; the line above it shows the running state.
 const ring = computed(() => 'var(--accent)');
 
@@ -287,15 +294,11 @@ async function stopNow() {
 </script>
 
 <template>
-    <section aria-label="Send a request" class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+    <section aria-label="Send a request" class="card" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 8px">
         <!-- The conversation with Ghost for this project -->
-        <div v-if="store.thread.length" class="chat-wrap">
-            <div class="chat-head">
-                <span class="lbl">Ghost</span>
-                <button type="button" class="chat-clear" @click="store.clearThread()">Clear</button>
-            </div>
+        <div v-if="chatShown.length" class="chat-wrap">
             <div ref="threadEl" class="chat" aria-live="polite">
-                <div v-for="m in store.thread" :key="m.id" class="msg" :class="m.from">
+                <div v-for="m in chatShown" :key="m.id" class="msg" :class="m.from">
                     <span v-if="m.from === 'ghost'" class="avatar" aria-hidden="true">G</span>
                     <div class="bubble">
                         <div class="text">{{ m.text }}</div>
@@ -320,11 +323,10 @@ async function stopNow() {
                     </div>
                 </div>
             </div>
-        </div>
-
-        <div v-if="isBusy" style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--info)">
-            <span class="dot" style="background: var(--info)" />
-            <span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">Ghost is working on “{{ currentRequest?.title }}”. Talk to Ghost here: notes reach the agent at work, “continue” resumes a paused run.</span>
+            <div v-if="!questionsOnly" class="chat-head">
+                <button v-if="store.thread.length > 1" type="button" class="chat-clear" :aria-expanded="allChat" @click="allChat = !allChat">{{ allChat ? 'Show last only' : `Show all ${store.thread.length}` }}</button>
+                <button type="button" class="chat-clear" @click="store.clearThread()">Clear</button>
+            </div>
         </div>
 
         <!-- Settings as small pills above the bar. -->
@@ -344,6 +346,11 @@ async function stopNow() {
                 <span>{{ images.length ? `Attached ${images.length}/${MAX_IMAGES}` : 'Attach' }}</span>
             </button>
             <span style="flex-grow: 1" />
+            <template v-if="isBusy">
+                <button class="btn" type="button" style="min-height: 30px; padding: 0 12px; font-size: 12px; color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, var(--border))" :disabled="busy" @click="confirmStop = true">Stop</button>
+                <button class="btn" type="button" style="min-height: 30px; padding: 0 12px; font-size: 12px" :disabled="busy || !ask.trim()" title="Start this as a separate request after the current one completes" @click="queueNew">Queue as new request</button>
+            </template>
+            <span style="font-size: 11.5px; color: var(--muted)">Ctrl + Enter to send</span>
             <RouterLink to="/tuning" style="font-size: 12px">Tuning…</RouterLink>
         </div>
 
@@ -370,11 +377,11 @@ async function stopNow() {
                 display: 'flex',
                 alignItems: 'flex-end',
                 gap: '12px',
-                padding: '12px 12px 12px 18px',
+                padding: '10px 12px 10px 20px',
                 borderRadius: '22px',
                 background: 'var(--panel2)',
-                border: `1.5px ${dragging ? 'dashed' : 'solid'} ${focused || dragging ? ring : `color-mix(in srgb, ${ring} 60%, var(--border))`}`,
-                boxShadow: focused ? `0 0 0 4px color-mix(in srgb, ${ring} 18%, transparent)` : 'none',
+                border: `1.5px ${dragging ? 'dashed' : 'solid'} ${ring}`,
+                boxShadow: focused || dragging ? `0 0 0 4px color-mix(in srgb, ${ring} 28%, transparent)` : `0 0 18px color-mix(in srgb, ${ring} 28%, transparent)`,
                 transition: 'border-color .15s, box-shadow .15s',
             }"
         >
@@ -384,9 +391,9 @@ async function stopNow() {
                 :id="props.id"
                 ref="box"
                 v-model="ask"
-                rows="2"
-                :placeholder="isBusy ? 'Message the running agent…' : 'Ask Ghost to build, fix or change something… (paste images or drop files for reference)'"
-                style="flex: 1 1 auto; min-width: 0; min-height: 44px; resize: none; overflow-y: hidden; border: 0; background: transparent; color: var(--text); font-size: 14px; font-weight: 400; line-height: 1.5; padding: 4px 0; outline: none"
+                rows="1"
+                :placeholder="isBusy ? 'Talk to Ghost: notes reach the agent at work, “continue” resumes a paused run…' : 'Ask Ghost to build, fix or change something… (paste images or drop files for reference)'"
+                style="flex: 1 1 auto; min-width: 0; min-height: clamp(48px, calc(100vh - 878px), 72px); resize: none; overflow-y: hidden; border: 0; background: transparent; color: var(--text); font-size: 15px; font-weight: 400; line-height: 1.5; padding: 4px 0; outline: none"
                 @focus="focused = true"
                 @blur="focused = false"
                 @keydown.meta.enter="primary"
@@ -397,7 +404,7 @@ async function stopNow() {
                 :aria-label="isBusy ? 'Message agent' : 'Send to Ghost'"
                 :title="isBusy ? 'Message agent' : 'Send to Ghost'"
                 :disabled="busy || !ask.trim()"
-                :style="{ flex: 'none', width: '46px', height: '46px', borderRadius: '50%', border: 0, background: ring, color: 'var(--accentText)', cursor: busy || !ask.trim() ? 'not-allowed' : 'pointer', opacity: busy || !ask.trim() ? 0.45 : 1, display: 'grid', placeItems: 'center' }"
+                :style="{ flex: 'none', width: '44px', height: '44px', borderRadius: '50%', border: 0, background: ring, color: 'var(--accentText)', cursor: busy || !ask.trim() ? 'not-allowed' : 'pointer', opacity: busy || !ask.trim() ? 0.45 : 1, display: 'grid', placeItems: 'center' }"
                 @click="primary"
             >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
@@ -410,19 +417,13 @@ async function stopNow() {
             <button class="btn" type="button" style="min-height: 32px" @click="confirmStop = false">Cancel</button>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); padding: 0 8px">
+        <!-- Only when there is something to say: the pills above already show where the request goes. -->
+        <div v-if="error || note" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); padding: 0 8px">
             <span v-if="error" role="alert" style="color: var(--red); font-size: 13px">{{ error }}</span>
-            <span v-else-if="note" role="status" style="font-size: 13px">{{ note }}</span>
-            <span v-else>Goes to {{ project?.name ?? 'no project yet' }} · {{ presetLabel }}{{ images.length ? ` · ${images.length} attachment${images.length === 1 ? '' : 's'}` : '' }}</span>
-            <span style="flex-grow: 1" />
-            <template v-if="isBusy">
-                <button class="btn" type="button" style="min-height: 30px; padding: 0 12px; font-size: 12px; color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, var(--border))" :disabled="busy" @click="confirmStop = true">Stop</button>
-                <button class="btn" type="button" style="min-height: 30px; padding: 0 12px; font-size: 12px" :disabled="busy || !ask.trim()" title="Start this as a separate request after the current one completes" @click="queueNew">Queue as new request</button>
-            </template>
-            <span>Ctrl + Enter to send</span>
+            <span v-else role="status" style="font-size: 13px">{{ note }}</span>
         </div>
 
-        <div v-if="waiting.length" style="display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px">
+        <div v-if="waiting.length" style="display: flex; flex-direction: column; gap: 6px; max-height: 20vh; overflow-y: auto; border-top: 1px solid var(--border); padding-top: 10px">
             <div class="lbl">Queued after this run</div>
             <div v-for="w in waiting" :key="w.id" style="display: flex; gap: 8px; align-items: center; font-size: 13px">
                 <span style="flex-grow: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ w.title }}</span>
@@ -434,10 +435,10 @@ async function stopNow() {
 </template>
 
 <style scoped>
-.chat-wrap { display: flex; flex-direction: column; gap: 6px; }
-.chat-head { display: flex; justify-content: space-between; align-items: center; }
+.chat-wrap { display: flex; align-items: flex-start; gap: 12px; }
+.chat-head { flex: none; display: flex; gap: 12px; padding-top: 10px; }
 .chat-clear { font: inherit; font-size: 11px; background: none; border: 0; color: var(--muted); cursor: pointer; }
-.chat { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; padding: 2px 2px 4px; }
+.chat { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; max-height: min(280px, 26vh); overflow-y: auto; padding: 2px 2px 4px; }
 .msg { display: flex; gap: 8px; align-items: flex-start; }
 .msg.you { justify-content: flex-end; }
 .avatar { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--accent); color: var(--accentText); }
